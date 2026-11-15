@@ -4,7 +4,7 @@
 
 | 项目 | 说明 |
 |---|---|
-| 当前版本 | v0.60.8（程序与 lint 规则集 0.46） |
+| 当前版本 | v0.60.9（程序与 lint 规则集 0.46） |
 | 文档语言 | 简体中文 |
 | 运行依赖 | Python 3.8+，仅标准库，无需安装第三方包 |
 | 许可证 | [Apache-2.0](LICENSE) |
@@ -44,7 +44,7 @@
 npx github:geyadawang-boop/humanize-writing --target ~/.claude/skills/humanize-writing
 ```
 
-默认目标为 `~/.claude/skills/humanize-writing`，用 `--target` 指向 Trae 等其它 skills 目录；目标非空时加 `--force`。安装器只复制技能文件，不改环境变量与配置。
+默认目标为 `~/.claude/skills/humanize-writing`，用 `--target` 指向 Trae 等其它 skills 目录。目标非空时，已登记的安装可直接加 `--force` 更新；旧版安装若 `SKILL.md` 与 `package.json` 能识别为本技能，也可用 `--force` 接管。更新只清理登记文件并保留其他文件，其他目录一律拒绝，不做递归删除；`--target` 也不能指向源目录、其父目录或子目录。安装器不改环境变量与配置。
 
 如果报 `ECONNREFUSED 127.0.0.1:<端口>`，说明 npm 配置了本机代理但代理未启动（失败发生在下载阶段，与安装器无关）。删除失效配置后重试：
 
@@ -71,7 +71,7 @@ Claude Code（macOS/Linux）: ~/.claude/skills/humanize-writing
 
 Trae 或其他支持 `SKILL.md` 的环境放入各自的 skills 目录即可。技能以自身根目录定位脚本，不依赖当前工作目录。
 
-也可以先做本地打包再复制：`npm pack` 生成 `humanize-writing-0.60.8.tgz`，解包后把其中的 `humanize-writing/` 复制到上面的技能目录。
+还可以先做本地打包再复制：`npm pack` 生成 `humanize-writing-0.60.9.tgz`，解包后把其中的 `humanize-writing/` 复制到上面的技能目录。
 
 **2. 验证安装**
 
@@ -195,7 +195,7 @@ humanize-writing/
 │   ├── corpus_build.py      # 语料下载、清洗、切分与 manifest 校验
 │   ├── evidence_measure.py  # 在冻结语料上测量规则与特征的区分力
 │   └── install.mjs          # npx 安装器（复制技能文件，不改配置）
-└── tests/                   # 23 组、324 项单元测试 + 真实任务评测集 + selftest + 冻结语料
+└── tests/                   # 24 组、331 项单元测试 + 真实任务评测集 + selftest + 冻结语料
 ```
 
 ## 命令行工具
@@ -356,7 +356,7 @@ python -B scripts/evidence_measure.py
 
 | 项目 | 现状 |
 |---|---|
-| 自动化测试 | 324 项 unittest 全部通过；`selftest.py` RC=0 |
+| 自动化测试 | 331 项 unittest 无失败（5 项 C-ReD 语料测试按设计跳过）；`selftest.py` RC=0 |
 | 语义评测 | `tests/eval/`：26 条路由用例、7 组改稿盲评、20 条语义保真探针、3 条长篇续写漂移、1 个文件模式注入样例；需另起模型会话按协议运行 |
 | 结构审计 | 全部文件 UTF-8 / LF；本地链接可达；84 篇 references 均有加载入口 |
 | 规则台账 | 41 条（加权 16 / 观察 15 / 状态 10），探针逐条驱动；10 条附 HC3 实测登记 |

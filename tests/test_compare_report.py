@@ -57,7 +57,7 @@ class CompareReportTests(unittest.TestCase):
         self.assertIn("~~现代社会中", text)
         self.assertIn("## 四、语义候选与人工判读", text)
         self.assertIn("## 五、受保护内容核对", text)
-        self.assertIn("跳过受保护内容比对", text)
+        self.assertIn("可能不是同一篇的修订", text)
 
     def test_html_report_marks_deletions_and_insertions(self):
         code, out, _, _ = self.build(fmt="html")
@@ -80,7 +80,19 @@ class CompareReportTests(unittest.TestCase):
         self.assertIn("## 五、受保护内容核对", text)
         self.assertIn("code_block", text)
         self.assertIn("围栏代码块丢失", text)
-        self.assertNotIn("跳过受保护内容比对", text)
+        self.assertNotIn("可能不是同一篇的修订", text)
+
+    def test_low_similarity_still_reports_protected_losses(self):
+        """相似度低也可能是大量误删，不能因此跳过结构检查。"""
+        before = "# 标题\n\n" + "甲" * 200 + "\n\n```python\nprint(1)\n```\n"
+        after = "完全无关的另一篇：" + "乙" * 200 + "。\n"
+        self.before.write_text(before, encoding="utf-8")
+        self.after.write_text(after, encoding="utf-8")
+        code, out, _, _ = self.build()
+        self.assertEqual(code, 0)
+        text = out.read_text(encoding="utf-8")
+        self.assertIn("可能不是同一篇的修订", text)
+        self.assertIn("围栏代码块丢失", text)
 
     def test_gbk_input_uses_same_decoding_as_lint(self):
         text = "他走进房间，看见桌上放着一封信。窗外的雨还没有停。" * 10

@@ -196,22 +196,25 @@ def _md_cell(text):
 
 
 def protected_result(before_text, after_text):
-    """两稿相似度过低时跳过，避免拿无关文本生成大量假警报。"""
+    """相似度低时仍做比对，只标注“可能无关”，避免大量删改恰好绕过检查。"""
     ratio = difflib.SequenceMatcher(None, before_text, after_text).quick_ratio()
-    if ratio < 0.3:
-        return {"skipped": True, "ratio": ratio}
-    return guard.compare(before_text, after_text)
+    result = guard.compare(before_text, after_text)
+    result["ratio"] = ratio
+    result["possibly_unrelated"] = ratio < 0.3
+    return result
 
 
 def protected_lead(result):
-    if result.get("skipped"):
-        return ("两稿相似度过低（%.2f），可能不是同一篇的修订，"
-                "跳过受保护内容比对。" % result["ratio"])
     summary = result["summary"]
     if not result["hard"] and not result["soft"]:
-        return "受保护内容：未发现丢失或结构改变。"
-    return ("受保护内容：丢失/改变 %d 项、观察 %d 项、新增 %d 项；逐条见下。"
-            % (summary["hard"], summary["soft"], summary["added"]))
+        lead = "受保护内容：未发现丢失或结构改变。"
+    else:
+        lead = ("受保护内容：丢失/改变 %d 项、观察 %d 项、新增 %d 项；逐条见下。"
+                % (summary["hard"], summary["soft"], summary["added"]))
+    if result.get("possibly_unrelated"):
+        lead += ("两稿相似度仅 %.2f，可能不是同一篇的修订；以下差异仍需人工确认，"
+                 "不能直接当作误删。" % result["ratio"])
+    return lead
 
 
 def build_md(before_text, after_text, before, after, name0, name1, semantic, title):
@@ -309,23 +312,22 @@ def build_md(before_text, after_text, before, after, name0, name1, semantic, tit
     protected = protected_result(before_text, after_text)
     parts.append(protected_lead(protected))
     parts.append("")
-    if not protected.get("skipped"):
-        if protected["hard"]:
-            parts.append("| 类型 | 位置（改前） | 说明 |")
-            parts.append("| --- | ---: | --- |")
-            for item in protected["hard"]:
-                parts.append("| %s | %s | %s |" % (
-                    _md_cell(item["kind"]),
-                    item.get("line_before", "-"),
-                    _md_cell(item["detail"])))
-            parts.append("")
-        if protected["soft"]:
-            parts.append("观察项（不阻断，需人工判断是否为有意改写）：")
-            parts.append("")
-            for item in protected["soft"]:
-                parts.append("- %s 第 %s 行：%s" % (
-                    item["kind"], item.get("line_before", "?"), item["detail"]))
-            parts.append("")
+    if protected["hard"]:
+        parts.append("| 类型 | 位置（改前） | 说明 |")
+        parts.append("| --- | ---: | --- |")
+        for item in protected["hard"]:
+            parts.append("| %s | %s | %s |" % (
+                _md_cell(item["kind"]),
+                item.get("line_before", "-"),
+                _md_cell(item["detail"])))
+        parts.append("")
+    if protected["soft"]:
+        parts.append("观察项（不阻断，需人工判断是否为有意改写）：")
+        parts.append("")
+        for item in protected["soft"]:
+            parts.append("- %s 第 %s 行：%s" % (
+                item["kind"], item.get("line_before", "?"), item["detail"]))
+        parts.append("")
     parts.append("机械比对只覆盖可识别结构，不等于事实核读；新增内容不在此判定。")
     parts.append("")
     return "\n".join(parts)
@@ -422,23 +424,22 @@ def build_html(before_text, after_text, before, after, name0, name1, semantic, t
     out.append("<h2>五、受保护内容核对</h2>")
     protected = protected_result(before_text, after_text)
     out.append("<p>%s</p>" % e(protected_lead(protected)))
-    if not protected.get("skipped"):
-        if protected["hard"]:
-            out.append("<table><tr><th>类型</th><th>位置（改前）</th><th>说明</th></tr>")
-            for item in protected["hard"]:
-                out.append("<tr><td>%s</td><td>%s</td><td>%s</td></tr>" % (
-                    e(item["kind"]),
-                    e(str(item.get("line_before", "-"))),
-                    e(item["detail"])))
-            out.append("</table>")
-        if protected["soft"]:
-            out.append("<p>观察项（不阻断，需人工判断是否为有意改写）：</p><ul>")
-            for item in protected["soft"]:
-                out.append("<li>%s 第 %s 行：%s</li>" % (
-                    e(item["kind"]),
-                    e(str(item.get("line_before", "?"))),
-                    e(item["detail"])))
-            out.append("</ul>")
+    if protected["hard"]:
+        out.append("<table><tr><th>类型</th><th>位置（改前）</th><th>说明</th></tr>")
+        for item in protected["hard"]:
+            out.append("<tr><td>%s</td><td>%s</td><td>%s</td></tr>" % (
+                e(item["kind"]),
+                e(str(item.get("line_before", "-"))),
+                e(item["detail"])))
+        out.append("</table>")
+    if protected["soft"]:
+        out.append("<p>观察项（不阻断，需人工判断是否为有意改写）：</p><ul>")
+        for item in protected["soft"]:
+            out.append("<li>%s 第 %s 行：%s</li>" % (
+                e(item["kind"]),
+                e(str(item.get("line_before", "?"))),
+                e(item["detail"])))
+        out.append("</ul>")
     out.append('<p class="small">机械比对只覆盖可识别结构，不等于事实核读；'
                "新增内容不在此判定。</p>")
     out.append("</body></html>")
