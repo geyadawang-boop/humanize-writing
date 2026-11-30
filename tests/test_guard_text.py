@@ -82,6 +82,39 @@ class GuardTextTests(unittest.TestCase):
                                 "[新标题](https://example.com/a)\n")
         self.assertNotIn("link_target", kinds(renamed))
 
+    def test_link_swaps_and_reference_rebinding_are_hard(self):
+        pairs = [
+            ('[甲](a.md) [乙](b.md)', '[甲](b.md) [乙](a.md)'),
+            ('[甲](a.md): [乙](b.md):', '[甲](b.md): [乙](a.md):'),
+            ('[`Alpha`](a.md) [`Beta`](b.md)', '[`Alpha`](b.md) [`Beta`](a.md)'),
+            ('[甲][a] [乙][b]\n\n[a]: a.md\n[b]: b.md',
+             '[甲][a] [乙][b]\n\n[a]: b.md\n[b]: a.md'),
+            ('[甲][] [乙]\n\n[甲]: a.md\n[乙]: b.md',
+             '[甲][] [乙]\n\n[甲]: b.md\n[乙]: a.md'),
+        ]
+        for before, after in pairs:
+            with self.subTest(before=before):
+                self.assertIn('link_association', kinds(GUARD.compare(before, after)))
+
+    def test_link_reorder_and_label_rename_remain_supported(self):
+        pairs = [
+            ('[甲](a.md) [乙](b.md)', '[乙](b.md) [甲](a.md)'),
+            ('[甲](a.md) [乙](b.md)', '[新甲](a.md) [新乙](b.md)'),
+            ('[甲][a] [乙][b]\n\n[a]: a.md\n[b]: b.md',
+             '[乙][b] [新甲][a]\n\n[b]: b.md\n[a]: a.md'),
+            ('[甲](a.md) [甲](b.md)', '[甲](b.md) [甲](a.md)'),
+            ('[详见](a.md) [详见](b.md)', '[新名称](a.md) [详见](b.md)'),
+            ('[详见](a.md)', '[详见](a.md) [详见](b.md)'),
+        ]
+        for before, after in pairs:
+            with self.subTest(before=before):
+                self.assertEqual(GUARD.compare(before, after)['hard'], [])
+
+    def test_reference_first_definition_wins_and_inline_colon_is_a_use(self):
+        parsed = GUARD._extract('[甲][ref] [乙](b.md):\n\n[ref]: a.md\n[ref]: ignored.md')
+        self.assertEqual([(x['label'], x['value']) for x in parsed['link_bindings']],
+                         [('甲', 'a.md'), ('乙', 'b.md')])
+
     def test_heading_level_change_is_hard(self):
         result = GUARD.compare("# 标题\n\n正文。\n", "## 标题\n\n正文。\n")
         self.assertIn("heading", kinds(result))

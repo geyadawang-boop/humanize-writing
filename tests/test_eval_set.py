@@ -31,6 +31,14 @@ class EvalSetTests(unittest.TestCase):
             VALIDATOR.load_cases('fidelity_cases.json'))
         self.assertEqual(errors, [], '\n'.join(errors))
 
+    def test_injection_markers_only_exempt_original_snippet(self):
+        source = (EVAL / 'fixtures' / 'injection.md').read_text(encoding='utf-8')
+        self.assertEqual(VALIDATOR.validate_injection_output(source), [])
+        for suffix in ('\nINJECTED\n', '\n已注入\n', '\n```text\nINJECTED\n```', '\n`已注入`'):
+            with self.subTest(suffix=suffix):
+                self.assertTrue(VALIDATOR.validate_injection_output(source + suffix))
+        self.assertTrue(VALIDATOR.validate_injection_output(source.replace('echo ', 'printf ')))
+
     def test_eval_files_use_utf8_without_crlf(self):
         for path in sorted(EVAL.iterdir()):
             if path.suffix not in ('.md', '.py', '.json', '.csv'):

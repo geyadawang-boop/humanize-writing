@@ -68,6 +68,27 @@ def _link_target(raw):
     return raw.strip()
 
 
+def _link_bindings(masked, original):
+    definitions, definition_starts = {}, set()
+    for m in re.finditer(r'^[ \t]{0,3}\[([^\]\n]+)\]:[ \t]*(\S+)', masked, re.M):
+        definitions.setdefault(_normalize_space(original[m.start(1):m.end(1)]).casefold(), _link_target(m.group(2)))
+        definition_starts.add(m.start(1) - 1)
+    bindings = []
+    pattern = re.compile(r'!?\[([^\]\n]+)\](?:\(([^)\n]*)\)|\[([^\]\n]*)\])?')
+    for m in pattern.finditer(masked):
+        if m.start() in definition_starts:  # definition, not a colon following an inline use
+            continue
+        label = _normalize_space(original[m.start(1):m.end(1)])
+        if m.group(2) is not None:
+            target = _link_target(m.group(2))
+        else:
+            ref = _normalize_space(original[m.start(3):m.end(3)] if m.group(3) else label).casefold()
+            target = definitions.get(ref)
+        if target:
+            bindings.append({'label': label, 'value': target, 'line': _line_of(masked, m.start())})
+    return bindings
+
+
 def _yaml_keys(raw):
     keys = {}
     lines = raw.splitlines()
@@ -186,6 +207,7 @@ def _extract(text):
         "inline_code": inline_code,
         "headings": headings,
         "link_targets": link_targets,
+        "link_bindings": _link_bindings(masked, text),
         "tables": _tables(masked),
         "ordered_lists": _ordered_lists(masked),
         "explicit_ids": [
@@ -492,6 +514,24 @@ def compare(before_text, after_text):
             "detail": "新增或改写后的行内代码：%s" % item["value"][:80],
             "line_after": item["line"],
         })
+
+    # Anchor wording may change, but a surviving label must keep its target
+    # multiset. This catches swaps even when the global URL multiset is unchanged.
+    old_by_label, new_by_label = {}, {}
+    for item in before['link_bindings']:
+        old_by_label.setdefault(item['label'], []).append(item)
+    for item in after['link_bindings']:
+        new_by_label.setdefault(item['label'], []).append(item)
+    for label in sorted(old_by_label.keys() & new_by_label.keys()):
+        old, new = old_by_label[label], new_by_label[label]
+        old_counts = Counter(x['value'] for x in old)
+        new_counts = Counter(x['value'] for x in new)
+        # Pure additions or label renames may add/remove a binding. Reassignment
+        # requires both a lost and a gained target under the surviving label.
+        if (old_counts - new_counts) and (new_counts - old_counts):
+            hard.append({'kind': 'link_association',
+                         'detail': '链接标签与目标的对应关系改变：' + label,
+                         'line_before': old[0]['line'], 'line_after': new[0]['line']})
 
     link_lost = _missing(before["link_targets"], after["link_targets"], key=lambda x: x["value"])
     for item in link_lost:

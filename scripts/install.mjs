@@ -6,6 +6,11 @@
  */
 import {
   cpSync,
+  mkdirSync,
+  mkdtempSync,
+  renameSync,
+  lstatSync,
+  realpathSync,
   existsSync,
   readFileSync,
   readdirSync,
@@ -14,10 +19,10 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, basename, posix, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const ROOT = realpathSync(resolve(dirname(fileURLToPath(import.meta.url)), '..'));
 const SKIP = new Set(['.git', 'node_modules', '__pycache__', '.trae-cn', '.claude']);
 const MARKER = '.humanize-writing.json';
 const NAME = 'humanize-writing';
@@ -105,16 +110,43 @@ function looksLikeInstall(dir) {
   }
 }
 
+// Resolve existing ancestors too, so symlink/junction aliases cannot bypass source guards.
+function canonicalPath(path) {
+  if (existsSync(path)) return realpathSync(path);
+  return join(canonicalPath(dirname(path)), basename(path));
+}
+
+function pathEntryExists(path) {
+  try { lstatSync(path); return true; }
+  catch (err) { if (err.code === 'ENOENT') return false; throw err; }
+}
+
+function registeredPath(rel) {
+  if (typeof rel !== 'string' || !rel || posix.isAbsolute(rel) || win32.isAbsolute(rel)) {
+    throw new Error('安装清单包含无效路径');
+  }
+  const parts = rel.split(/[\\/]/);
+  if (parts.some((part) => !part || part === '.' || part === '..')) {
+    throw new Error('安装清单包含无效路径：' + rel);
+  }
+  return parts.join('/');
+}
+
 function removeRegistered(dir, files) {
   for (const rel of files) {
-    if (typeof rel !== 'string' || !rel) continue;
-    const full = resolve(dir, rel);
-    if (!isInside(dir, full)) continue;
-    try {
-      rmSync(full, { force: true });
-    } catch (err) {
-      fail(1, '无法清理已登记文件：' + full + '\n' + err.message);
+    const full = join(dir, registeredPath(rel));
+    // Never traverse a user-controlled symlink or recursively remove a directory.
+    let parent = dirname(full);
+    while (parent !== dir) {
+      if (existsSync(parent) && lstatSync(parent).isSymbolicLink()) {
+        throw new Error('登记路径经过符号链接：' + rel);
+      }
+      parent = dirname(parent);
     }
+    if (existsSync(full) && lstatSync(full).isDirectory()) {
+      throw new Error('登记文件已变为目录，拒绝覆盖：' + rel);
+    }
+    rmSync(full, { force: true });
   }
 }
 
@@ -126,8 +158,9 @@ function packageVersion() {
   }
 }
 
-const { target, force } = parseArgs(process.argv.slice(2));
-
+const args = parseArgs(process.argv.slice(2));
+const target = canonicalPath(args.target);
+const { force } = args;
 if (isInside(ROOT, target)) {
   fail(2, '目标目录不能是技能源目录或其子目录：' + target);
 }
@@ -135,43 +168,81 @@ if (isInside(target, ROOT)) {
   fail(2, '目标目录不能是技能源目录的父目录：' + target + '\n为避免误删源码，未做任何改动。');
 }
 
-const exists = existsSync(target);
-if (exists && !statSync(target).isDirectory()) {
+if (existsSync(target) && !statSync(target).isDirectory()) {
   fail(2, '目标路径已存在且不是目录：' + target);
 }
-const marker = exists ? readMarker(target) : null;
-const empty = !exists || readdirSync(target).length === 0;
 
-if (exists && !empty) {
-  if (!marker) {
-    if (!force || !looksLikeInstall(target)) {
-      fail(1, '目标目录非空且不是已识别的 humanize-writing 安装：' + target
-        + '\n为避免误删其他技能，未做任何改动。请换空目录，或手动清理后重试。');
-    }
-  } else if (!force) {
-    fail(1, '目标目录已是 humanize-writing 安装：' + target
-      + '\n更新请加 --force（只清理登记文件，保留其他文件）。');
+// All transaction paths are siblings/on the same filesystem. The exclusive lock
+// serializes cooperating installers; an interrupted lock needs manual inspection.
+const lock = target + '.humanize-writing.lock';
+let transaction = null;
+let locked = false;
+let movedOld = false;
+let committed = false;
+try {
+  mkdirSync(dirname(target), { recursive: true });
+  mkdirSync(lock);
+  locked = true;
+  const exists = existsSync(target);
+  if (exists && !statSync(target).isDirectory()) throw new Error('目标路径已存在且不是目录：' + target);
+  const marker = exists ? readMarker(target) : null;
+  const empty = !exists || readdirSync(target).length === 0;
+  const legacy = exists && !empty && !marker && force && looksLikeInstall(target);
+  if (!empty && !marker && !legacy) {
+    throw new Error('目标目录非空且不是已识别的 humanize-writing 安装：' + target
+      + '\n为避免误删其他技能，未做任何改动。请换空目录，或手动清理后重试。');
   }
-  if (marker) removeRegistered(target, marker.files);
+  if (marker && !force) throw new Error('目标目录已是 humanize-writing 安装；更新请加 --force。');
+  if (existsSync(join(target, MARKER)) && !marker) throw new Error('安装标识损坏，拒绝接管。');
+  const files = listFiles(ROOT).map((file) => relative(ROOT, file).split(/[\\/]/).join('/'));
+  transaction = mkdtempSync(target + '.transaction-');
+  const stage = join(transaction, 'stage');
+  const backup = join(transaction, 'backup');
+  if (exists) cpSync(target, stage, { recursive: true, verbatimSymlinks: true });
+  else mkdirSync(stage);
+  // Legacy adoption treats only current package paths as owned. Any other paths
+  // remain user files; modern manifests additionally remove obsolete owned files.
+  removeRegistered(stage, marker ? marker.files : (legacy ? files : []));
+  rmSync(join(stage, MARKER), { force: true });
+  for (const rel of files) {
+    const dest = join(stage, rel);
+    let parent = dirname(dest);
+    while (parent !== stage) {
+      if (existsSync(parent) && (!lstatSync(parent).isDirectory() || lstatSync(parent).isSymbolicLink())) {
+        throw new Error('新文件与用户路径冲突：' + rel);
+      }
+      parent = dirname(parent);
+    }
+    if (pathEntryExists(dest)) {
+      throw new Error('新文件与未登记用户文件冲突：' + rel);
+    }
+    mkdirSync(dirname(dest), { recursive: true });
+    cpSync(join(ROOT, rel), dest, { errorOnExist: true, force: false });
+  }
+  writeFileSync(join(stage, MARKER),
+    JSON.stringify({ name: NAME, version: packageVersion(), files }, null, 2) + '\n', { flag: 'wx' });
+  if (exists) { renameSync(target, backup); movedOld = true; }
+  try {
+    renameSync(stage, target);
+    committed = true;
+  } catch (err) {
+    if (movedOld) { renameSync(backup, target); movedOld = false; }
+    throw err;
+  }
+  console.log('已安装到 ' + target);
+  console.log('登记文件 ' + files.length + ' 个；其他文件未改动。');
+  console.log('验证：python -B "' + join(target, 'tests', 'selftest.py') + '"');
+} catch (err) {
+  console.error('安装失败：' + err.message);
+  if (movedOld && !committed) console.error('旧安装保留在：' + join(transaction, 'backup') + '；请手动恢复。');
+  process.exitCode = 1;
+} finally {
+  if (transaction && (committed || !movedOld)) {
+    try { rmSync(transaction, { recursive: true, force: true }); }
+    catch (err) { console.error('暂存目录未清理，请检查：' + transaction + '\n' + err.message); }
+  }
+  if (locked && (!movedOld || committed)) {
+    try { rmSync(lock, { recursive: true }); }
+    catch (err) { console.error('安装锁未清理，请检查：' + lock + '\n' + err.message); }
+  }
 }
-
-const files = listFiles(ROOT).map((file) => relative(ROOT, file));
-
-cpSync(ROOT, target, {
-  recursive: true,
-  filter: (src) => {
-    const rel = relative(ROOT, src);
-    if (!rel) return true;
-    if (rel.split(/[\\/]/).some((part) => SKIP.has(part))) return false;
-    return !rel.endsWith('.pyc');
-  },
-});
-
-writeFileSync(
-  join(target, MARKER),
-  JSON.stringify({ name: NAME, version: packageVersion(), files }, null, 2) + '\n',
-);
-
-console.log('已安装到 ' + target);
-console.log('登记文件 ' + files.length + ' 个；其他文件未改动。');
-console.log('验证：python -B "' + join(target, 'tests', 'selftest.py') + '"');
