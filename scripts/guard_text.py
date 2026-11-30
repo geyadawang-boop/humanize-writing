@@ -68,21 +68,21 @@ def _link_target(raw):
     return raw.strip()
 
 
-def _link_bindings(masked):
+def _link_bindings(masked, original):
     definitions, definition_starts = {}, set()
     for m in re.finditer(r'^[ \t]{0,3}\[([^\]\n]+)\]:[ \t]*(\S+)', masked, re.M):
-        definitions.setdefault(_normalize_space(m.group(1)).casefold(), _link_target(m.group(2)))
+        definitions.setdefault(_normalize_space(original[m.start(1):m.end(1)]).casefold(), _link_target(m.group(2)))
         definition_starts.add(m.start(1) - 1)
     bindings = []
     pattern = re.compile(r'!?\[([^\]\n]+)\](?:\(([^)\n]*)\)|\[([^\]\n]*)\])?')
     for m in pattern.finditer(masked):
         if m.start() in definition_starts:  # definition, not a colon following an inline use
             continue
-        label = _normalize_space(m.group(1))
+        label = _normalize_space(original[m.start(1):m.end(1)])
         if m.group(2) is not None:
             target = _link_target(m.group(2))
         else:
-            ref = _normalize_space(m.group(3) or m.group(1)).casefold()
+            ref = _normalize_space(original[m.start(3):m.end(3)] if m.group(3) else label).casefold()
             target = definitions.get(ref)
         if target:
             bindings.append({'label': label, 'value': target, 'line': _line_of(masked, m.start())})
@@ -207,7 +207,7 @@ def _extract(text):
         "inline_code": inline_code,
         "headings": headings,
         "link_targets": link_targets,
-        "link_bindings": _link_bindings(masked),
+        "link_bindings": _link_bindings(masked, text),
         "tables": _tables(masked),
         "ordered_lists": _ordered_lists(masked),
         "explicit_ids": [

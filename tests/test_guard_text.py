@@ -86,6 +86,7 @@ class GuardTextTests(unittest.TestCase):
         pairs = [
             ('[甲](a.md) [乙](b.md)', '[甲](b.md) [乙](a.md)'),
             ('[甲](a.md): [乙](b.md):', '[甲](b.md): [乙](a.md):'),
+            ('[`Alpha`](a.md) [`Beta`](b.md)', '[`Alpha`](b.md) [`Beta`](a.md)'),
             ('[甲][a] [乙][b]\n\n[a]: a.md\n[b]: b.md',
              '[甲][a] [乙][b]\n\n[a]: b.md\n[b]: a.md'),
             ('[甲][] [乙]\n\n[甲]: a.md\n[乙]: b.md',
