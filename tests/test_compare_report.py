@@ -52,7 +52,7 @@ class CompareReportTests(unittest.TestCase):
         self.assertIn("| 16 | 0 |", text)
         self.assertIn("## 二、改前命中分级清单", text)
         self.assertIn("### 加权项（需逐条核读）", text)
-        self.assertIn("改后：已消失", text)
+        self.assertIn("改后：该规则家族未再检出", text)
         self.assertIn("## 三、逐段对照", text)
         self.assertIn("~~现代社会中", text)
         self.assertIn("## 四、语义候选与人工判读", text)
@@ -183,6 +183,68 @@ class CompareReportTests(unittest.TestCase):
             self.assertNotIn('（改善）', report)
         en = REPORT.profile('A clear note explains a practical task. ' * 20, 'general', 'en')
         self.assertFalse(REPORT.comparable(before, en))
+
+    def test_same_rule_label_does_not_identify_same_evidence(self):
+        filler = ('他沿着仓库外墙走到门前，抬头看见屋檐还在滴水。'
+                  '值班员递来维修记录，让他先核对上周换下的轴承。' * 3)
+        old = filler + '项目需要赋能。平台负责赋能。工具继续赋能。'
+        new = old.replace('赋能', '深耕')
+        before, after = REPORT.profile(old, 'general', 'zh'), REPORT.profile(new, 'general', 'zh')
+        weighted = [(w, m) for w, m in before['weighted'] if REPORT.tag_of(m) == '[AI 词]']
+        self.assertTrue(weighted)
+        for item in weighted:
+            state = REPORT.after_state(item, after)
+            self.assertIn('原词项「赋能」未再触发该重复词规则', state)
+            self.assertIn('同类还有', state)
+            self.assertNotIn('仍命中', state)
+        for render in (REPORT.build_md, REPORT.build_html):
+            report = render(old, new, before, after, 'a', 'b', None, 'title')
+            self.assertIn('原词项「赋能」未再触发该重复词规则', report)
+            self.assertNotIn('改后：仍命中', report)
+        same = REPORT.after_state(weighted[0], before)
+        self.assertIn('原词项「赋能」仍触发该重复词规则', same)
+        self.assertIn('不证明原位置相同', same)
+        increased = REPORT.profile(old + '另一个工具也赋能。', 'general', 'zh')
+        self.assertIn('仍触发该重复词规则', REPORT.after_state(weighted[0], increased))
+        english_old = (4, "[英文 AI 词] 'delve' × 2（≥2）")
+        english_new = {'issues': [(6, "[英文 AI 词] 'delve' × 3（≥2）"),
+                                  (4, "[英文 AI 词] 'leverage' × 2（≥2）")]}
+        self.assertIn('原词项「delve」仍触发', REPORT.after_state(english_old, english_new))
+        reordered = {'issues': [(1, '[X] second'), (2, '[X] first')]}
+        self.assertIn('无法确认', REPORT.after_state((2, '[X] original'), reordered))
+
+    def test_semantic_judgments_require_unique_full_candidate(self):
+        a = '[语义候选] 同义重命名 1 段：本质与实质'
+        b = '[语义候选] 同义重命名 2 段：核心与关键'
+        disclaimer = '[语义候选] 以上候选只给位置，不含判定'
+        broad = {'candidate': '[语义候选]', 'verdict': '是', 'note': ''}
+        exact = {'candidate': a, 'verdict': '否', 'note': ''}
+        for semantic in ([broad], [{'candidate': '同义重命名', 'verdict': '是'}], [exact, exact]):
+            self.assertIsNone(REPORT._verdict_for(a, semantic, [a, b]))
+        self.assertEqual(REPORT._verdict_for(a, [broad, exact], [a, b]), exact)
+        self.assertIsNone(REPORT._verdict_for(b, [broad, exact], [a, b]))
+        self.assertIsNone(REPORT._verdict_for(a, [exact], [a, a]))
+        self.assertIsNone(REPORT._verdict_for(disclaimer, [{'candidate': disclaimer}], [disclaimer]))
+        profile = REPORT.profile('汉字的普通叙述。' * 30, 'general', 'zh')
+        profile['observed'] = [(0, a), (0, b), (0, disclaimer)]
+        for render in (REPORT.build_md, REPORT.build_html):
+            report = render('before', 'after', profile, profile, 'a', 'b', [broad, exact], 'title')
+            self.assertEqual(report.count('→ 判读：'), 1)
+            self.assertIn('优先按完整候选行匹配', report)
+            self.assertIn('通用标签或重复/歧义条目不自动配对', report)
+            self.assertIn('未挂靠', report)
+
+    def test_legacy_unique_semantic_name_still_attaches(self):
+        a = '[语义候选] 同义重命名 1 段：本质与实质'
+        b = '[语义候选] 等长三连 1 组'
+        short = {'candidate': '同义重命名', 'verdict': '确认', 'note': ''}
+        self.assertEqual(REPORT._verdict_for(a, [short], [a, b]), short)
+        self.assertIsNone(REPORT._verdict_for(b, [short], [a, b]))
+        conflict = {'candidate': '本质与实质', 'verdict': '否', 'note': ''}
+        self.assertIsNone(REPORT._verdict_for(a, [short, conflict], [a, b]))
+        exact = {'candidate': a, 'verdict': '否', 'note': ''}
+        self.assertEqual(REPORT._verdict_for(a, [short, exact], [a, b]), exact)
+        self.assertIsNone(REPORT._verdict_for(a, [{'candidate': '[语义候选]', 'verdict': '是'}], [a]))
 
     def test_bad_inputs_return_two(self):
         code, _, err = run([str(self.before), str(self.base / "missing.md")])

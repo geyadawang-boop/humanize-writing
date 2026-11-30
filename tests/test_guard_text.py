@@ -159,6 +159,83 @@ class GuardTextTests(unittest.TestCase):
         self.assertEqual(result["hard"], [])
         self.assertIn("table_cells", kinds(result, "soft"))
 
+    def test_gfm_optional_edge_pipes_are_equivalent(self):
+        variants = ['A | B\n--- | :---:\nx | y\nu | v\n',
+                    '| A | B |\n| - | :-: |\n| x | y |\n| u | v |\n',
+                    '| A | B\n| --- | :---:\n| x | y\n| u | v\n',
+                    'A | B |\n--- | :---: |\nx | y |\nu | v |\n']
+        for before in variants:
+            for after in variants:
+                with self.subTest(before=before, after=after):
+                    result = GUARD.compare(before, after)
+                    self.assertEqual(result['hard'], [])
+                    self.assertEqual(result['soft'], [])
+                    self.assertEqual(len(GUARD._extract(before)['tables']), 1)
+        result = GUARD.compare(variants[0], 'A | B\n--- | :---:\nx | y\n')
+        self.assertIn('table', kinds(result))
+
+    def test_pipe_prose_and_code_examples_are_not_tables(self):
+        for text in ('| alpha | beta |\nplain text\n', 'alpha | beta\nplain text\n',
+                     '```md\nA | B\n--- | ---\nx | y\n```',
+                     '    A | B\n    --- | ---\n    x | y\n', '`A | B`\nplain prose'):
+            with self.subTest(text=text):
+                self.assertEqual(GUARD._extract(text)['tables'], [])
+
+    def test_table_cells_retain_escaped_pipes_and_inline_code_values(self):
+        before = 'A | B\n--- | ---\n`cp` | x\n`mv` | y\n'
+        after = before.replace('`cp`', '`TMP`').replace('`mv`', '`cp`').replace('`TMP`', '`mv`')
+        self.assertNotIn('inline_code', kinds(GUARD.compare(before, after)))
+        self.assertIn('table_cells', kinds(GUARD.compare(before, after), 'soft'))
+        source = 'A | B\n:--- | ---:\n' + r'left\|right | `code\|pipe`' + '\n'
+        rows = GUARD._extract(source)['tables'][0]['rows']
+        self.assertEqual(rows[-1], [r'left\|right', r'`code\|pipe`'])
+        framed = '| A | B |\n| :--- | ---: |\n| ' + r'left\|right | `code\|pipe`' + ' |\n'
+        self.assertEqual(GUARD.compare(source, framed)['soft'], [])
+        self.assertEqual(GUARD._table_cells(r'a\\|b'), [r'a\\', 'b'])
+
+    def test_table_mixed_edit_and_addition_still_observes_old_values(self):
+        before = 'A | B\n--- | ---\nx | y\n'
+        pure_add = before + 'u | v\n'
+        mixed = pure_add.replace('x | y', 'x | changed')
+        self.assertEqual(GUARD.compare(before, pure_add)['soft'], [])
+        result = GUARD.compare(before, mixed)
+        self.assertIn('table_cells', kinds(result, 'soft'))
+        self.assertIn('table', kinds(result, 'added'))
+
+    def test_table_insertion_and_reorder_do_not_hide_old_row_loss(self):
+        a = 'A | B\n--- | ---\na | b\nc | d\n'
+        b = 'C | D\n--- | ---\ne | f\n'
+        x = 'X | Y\n--- | ---\nx | y\nz | w\n'
+        before = a + '\n' + b
+        after = x + '\n' + a.replace('c | d\n', '') + '\n' + b
+        result = GUARD.compare(before, after)
+        self.assertIn('table', kinds(result))
+        self.assertTrue(any('行数减少' in item['detail'] for item in result['hard']))
+        self.assertEqual(GUARD.compare(before, b + '\n' + a)['hard'], [])
+        self.assertEqual(GUARD.compare(a + '\n' + a, a + '\n' + a)['hard'], [])
+
+    def test_ambiguous_duplicate_headers_do_not_silently_pair(self):
+        a = 'A | B\n--- | ---\nx | y\n'
+        b = 'A | B\n--- | ---\nu | v\n'
+        after = (a + '\n' + b).replace('x | y', 'x | changed').replace('u | v', 'u | changed')
+        result = GUARD.compare(a + '\n' + b, after)
+        self.assertEqual(result['hard'], [])
+        self.assertTrue(any('无法可靠配对' in item['detail'] for item in result['soft']))
+        self.assertEqual(result['protected']['tables'][0]['status'], 'ambiguous_same_shape')
+
+    def test_table_respects_block_boundaries(self):
+        table = 'A | B\n--- | ---\nx | y\n'
+        for separator in ('***', '---', '___', '# Heading', '- list item', '> quote'):
+            with self.subTest(separator=separator):
+                source = table + separator + '\nordinary paragraph\n'
+                parsed = GUARD._extract(source)['tables']
+                self.assertEqual(len(parsed[0]['rows']), 3)
+        for source in ('# A | B\n--- | ---\nx | y',
+                       '<div>\n' + table + '</div>\n',
+                       '<!--\n' + table + '-->\n',
+                       '<pre>\n' + table + '</pre>\n'):
+            self.assertEqual(GUARD._extract(source)['tables'], [], source)
+
     def test_ordered_list_item_lost_is_hard(self):
         result = GUARD.compare("1. 甲\n2. 乙\n3. 丙\n", "1. 甲\n2. 乙\n")
         self.assertIn("ordered_list", kinds(result))
