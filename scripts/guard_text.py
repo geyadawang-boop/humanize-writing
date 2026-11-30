@@ -64,7 +64,6 @@ def _link_target(raw):
         raw = raw[1:raw.index(">")]
     else:
         raw = re.split(r"[ \t]+[\"']", raw, 1)[0]
-    raw = raw.split("#", 1)[0]
     return raw.strip()
 
 
@@ -85,7 +84,8 @@ def _link_bindings(masked, original):
             ref = _normalize_space(original[m.start(3):m.end(3)] if m.group(3) else label).casefold()
             target = definitions.get(ref)
         if target:
-            bindings.append({'label': label, 'value': target, 'line': _line_of(masked, m.start())})
+            bindings.append({'label': label, 'value': target, 'line': _line_of(masked, m.start()),
+                             'reference': m.group(2) is None})
     return bindings
 
 
@@ -187,15 +187,16 @@ def _extract(text):
             "line": _line_of(masked, m.start()),
         })
 
+    link_bindings = _link_bindings(masked, text)
+    # Keep inline targets (including empty-alt images) and standalone reference
+    # definitions protected. Resolved uses are checked separately, without
+    # counting a definition twice or rejecting equivalent inline/ref rewrites.
     link_targets = []
-    for m in LINK_RE.finditer(masked):
-        target = _link_target(m.group(1))
-        if target:
-            link_targets.append({"value": target, "line": _line_of(masked, m.start())})
-    for m in REF_LINK_RE.finditer(masked):
-        target = _link_target(m.group(1))
-        if target:
-            link_targets.append({"value": target, "line": _line_of(masked, m.start())})
+    for pattern in (LINK_RE, REF_LINK_RE):
+        for m in pattern.finditer(masked):
+            target = _link_target(m.group(1))
+            if target:
+                link_targets.append({'value': target, 'line': _line_of(masked, m.start())})
     for m in HTML_URL_RE.finditer(masked):
         target = _link_target(m.group(1))
         if target:
@@ -207,7 +208,7 @@ def _extract(text):
         "inline_code": inline_code,
         "headings": headings,
         "link_targets": link_targets,
-        "link_bindings": _link_bindings(masked, text),
+        "link_bindings": link_bindings,
         "tables": _tables(masked),
         "ordered_lists": _ordered_lists(masked),
         "explicit_ids": [
@@ -532,6 +533,11 @@ def compare(before_text, after_text):
             hard.append({'kind': 'link_association',
                          'detail': '链接标签与目标的对应关系改变：' + label,
                          'line_before': old[0]['line'], 'line_after': new[0]['line']})
+
+    for item in _missing(before['link_bindings'], after['link_bindings'], key=lambda x: x['value']):
+        if item['reference']:
+            hard.append({'kind': 'link_target', 'detail': '引用链接用途丢失或目标改变：' + item['value'],
+                         'line_before': item['line']})
 
     link_lost = _missing(before["link_targets"], after["link_targets"], key=lambda x: x["value"])
     for item in link_lost:

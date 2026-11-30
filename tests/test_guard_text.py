@@ -115,6 +115,23 @@ class GuardTextTests(unittest.TestCase):
         self.assertEqual([(x['label'], x['value']) for x in parsed['link_bindings']],
                          [('甲', 'a.md'), ('乙', 'b.md')])
 
+    def test_fragments_images_and_reference_definitions_are_protected(self):
+        pairs = [('[跳转](#first)', '[跳转](#second)'),
+                 ('[文档](guide.md#first)', '[文档](guide.md#second)'),
+                 ('![](diagram.svg#first)', '![](diagram.svg#second)'),
+                 ('[setup]: guide.md#first', '[setup]: guide.md#second'),
+                 ('[文档][ref]\n\n[ref]: guide.md#first', '[文档][ref]\n\n[ref]: guide.md#second'),
+                 ('[文档][ref]\n\n[ref]: guide.md', '[ref]: guide.md')]
+        for before, after in pairs:
+            with self.subTest(before=before):
+                self.assertIn('link_target', kinds(GUARD.compare(before, after)))
+
+    def test_equivalent_inline_reference_uses_can_be_rewritten(self):
+        inline = '[文档](guide.md#first)'
+        reference = '[文档][ref]\n\n[ref]: guide.md#first'
+        for before, after in ((inline, reference), (reference, inline)):
+            self.assertEqual(GUARD.compare(before, after)['hard'], [])
+
     def test_heading_level_change_is_hard(self):
         result = GUARD.compare("# 标题\n\n正文。\n", "## 标题\n\n正文。\n")
         self.assertIn("heading", kinds(result))

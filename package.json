@@ -1,7 +1,7 @@
 {
   "name": "humanize-writing",
-  "version": "0.60.10",
-  "description": "中文与英文写作技能包：去 AI 味、拆套话、说人话，含 84 篇参考文档、13 套项目模板、9 个 Python 脚本、5203 对校准语料与 341 项自检",
+  "version": "0.60.11",
+  "description": "中文与英文写作技能包：去 AI 味、拆套话、说人话，含 84 篇参考文档、13 套项目模板、9 个 Python 脚本、5203 对校准语料与 353 项自检",
   "keywords": [
     "writing",
     "chinese",
@@ -36,8 +36,16 @@
     "templates/",
     "corpora/",
     "models/",
-    "tests/",
-    "!tests/corpus_cred/",
+    "tests/*.py",
+    "tests/corpus/",
+    "tests/corpus_ai/",
+    "tests/corpus_ai_calib/",
+    "tests/corpus_classic/",
+    "tests/corpus_hc3/",
+    "tests/eval/",
+    "tests/samples/",
+    "tests/corpus_cred/SOURCES.md",
+    "tests/corpus_cred/MANIFEST.md",
     "!**/__pycache__/",
     "!**/*.pyc"
   ],

@@ -4,7 +4,7 @@
 
 | 项目 | 说明 |
 |---|---|
-| 当前版本 | v0.60.10（程序与 lint 规则集 0.46） |
+| 当前版本 | v0.60.11（程序与 lint 规则集 0.46） |
 | 文档语言 | 简体中文 |
 | 运行依赖 | Python 3.8+，仅标准库，无需安装第三方包 |
 | 许可证 | [Apache-2.0](LICENSE) |
@@ -71,7 +71,7 @@ Claude Code（macOS/Linux）: ~/.claude/skills/humanize-writing
 
 Trae 或其他支持 `SKILL.md` 的环境放入各自的 skills 目录即可。技能以自身根目录定位脚本，不依赖当前工作目录。
 
-还可以先做本地打包再复制：`npm pack` 生成 `humanize-writing-0.60.10.tgz`，解包后把其中的 `humanize-writing/` 复制到上面的技能目录。
+还可以先做本地打包再复制：`npm pack` 生成 `humanize-writing-0.60.11.tgz`，解包后顶层目录实际为 `package/`；把它重命名为 `humanize-writing` 再复制到 skills 目录，使最终路径是 `skills/humanize-writing/SKILL.md`（不是多嵌套一层 `package/`）。包内 `tests/corpus_cred/` 仅含 `SOURCES.md`、`MANIFEST.md` 两份来源资料，不含未许可样本。
 
 **2. 验证安装**
 
@@ -132,7 +132,7 @@ python -B scripts/writing_project.py checkpoint ./我的小说 --next "核读第
 ### 5. 检查不等于质量保证
 
 - `ai_smell_lint.py` 输出的是**静态命中强度**（0–100 的加权计数），JSON 中明确标记 `is_ai_probability=false`，25/40 只是提示阈值。
-- `ai_rate.py` 输出的是**训练分布内的参考值**（0–1 + 分数带 + 分窗 IQR），JSON 中标记 `is_authorship_judgment=false`；声明非问答/百科的精确别名（混合、否定或未知文体）时整篇返回 `status: out_of_domain`，不给总分；长文逐窗检查，异常窗不计分、其余窗口照常汇总，全部分窗异常才整篇拒分。同域测试 AUC 0.924，但跨语料 C-ReD 只有 0.590，公版散文有真实误报。它不是 AI 生成概率，也不预测任何外部产品分数。
+- `ai_rate.py` 输出的是**训练分布内的参考值**（0–1 + 分数带 + 分窗 IQR），JSON 中标记 `is_authorship_judgment=false`；未声明文体（含空白）默认 abstain，仅显式声明中文问答/百科的精确别名才考虑给分；声明非适用文体（混合、否定或未知文体）时也整篇返回 `status: out_of_domain`，不给总分；已明确声明适用文体的长文逐窗检查，异常窗不计分、其余窗口照常汇总，全部分窗异常才整篇拒分。同域测试 AUC 0.924，但跨语料 C-ReD 只有 0.590，公版散文有真实误报。它不是 AI 生成概率，也不预测任何外部产品分数。
 - `ledger_check.py` 只检查伏笔、战力、改纲、疑问、情绪窗口与完结处置的记录是否自洽；红灯黄灯都不等于“作品好/坏”。
 - 缺失文件、错表头、空表、占位符会被记为“检查未完成”，**不允许假绿**。
 
@@ -195,7 +195,7 @@ humanize-writing/
 │   ├── corpus_build.py      # 语料下载、清洗、切分与 manifest 校验
 │   ├── evidence_measure.py  # 在冻结语料上测量规则与特征的区分力
 │   └── install.mjs          # npx 安装器（复制技能文件，不改配置）
-└── tests/                   # 24 组、341 项单元测试 + 真实任务评测集 + selftest + 冻结语料
+└── tests/                   # 24 组、353 项单元测试 + 真实任务评测集 + selftest + 冻结语料
 ```
 
 ## 命令行工具
@@ -297,6 +297,8 @@ python -B scripts/compare_report.py 原稿.md 修订稿.md --format html --seman
 
 同一规则集评改前改后两稿，输出指标对比表、分级命中清单（标注改后是否仍命中）、逐段标红对照，可合并人工判读 JSON。第五节另做受保护内容的机械比对。它展示“改了什么、哪些指标变了”，不证明改得更好。
 
+对比报告仅在两稿 lint 均为 `ok`、语言计量口径和实际规则范围（完整中文/有限词表）一致时给数值变化；任一稿为 `short`、`limited`、`unsupported` 或规则范围不同，MD、HTML 与终端均标明“不作数值改善比较”，不把未检出写成已解决。英文数量按 ASCII 词形近似统计，句长单位为词/句，句段按英文标点与段落计数；它不是语言识别或英语句法分析。auto 中文稿偶含 Python/USB 不会仅因出现英文词而改变可比范围。
+
 ### guard_text.py：受保护内容比对
 
 ```bash
@@ -305,19 +307,21 @@ python -B scripts/guard_text.py 原稿.md 修订稿.md --strict
 python -B scripts/guard_text.py 原稿.md 修订稿.md --json --allow 允许例外.json
 ```
 
-比对 frontmatter、围栏代码、行内代码、链接目标与保留标签的目标对应关系（含引用式链接）、标题层级、表格列数与行数、有序列表条目数、显式 ID。默认报告式返回 0，`--strict` 存在未登记的 hard 项才返回 1；用户明确要求删除或改名时，用 `--allow` 登记原因。链接可整体重排或改标签；保留标签改指向、互换目标会报告 hard。标签全部改名时只能校验目标集合；机械正则并非完整 Markdown 解析器，复杂嵌套语法仍需人工复核。它只说明结构是否丢失或改变，不判断事实、语义与作者身份。
+比对 frontmatter、围栏代码、行内代码、完整链接目标（含 `#fragment`、纯页内锚点、图片、引用定义与引用用途）与保留标签的目标对应关系（含引用式链接）、标题层级、表格列数与行数、有序列表条目数、显式 ID。默认报告式返回 0，`--strict` 存在未登记的 hard 项才返回 1；用户明确要求删除或改名时，用 `--allow` 登记原因。链接可整体重排或改标签；保留标签改指向、互换目标会报告 hard。标签全部改名时只能校验目标集合；机械正则并非完整 Markdown 解析器，复杂嵌套语法仍需人工复核。它只说明结构是否丢失或改变，不判断事实、语义与作者身份。
 
 ### ai_rate.py：校准参考分
 
 ```bash
-python -B scripts/ai_rate.py predict 稿子.md
+python -B scripts/ai_rate.py predict 稿子.md   # 默认不评分，只报特征观察
 python -B scripts/ai_rate.py predict 稿子.md --json --genre qa
 python -B scripts/ai_rate.py predict 小说.md --genre fiction   # 分布外，不给分
 python -B scripts/ai_rate.py eval --model models/zh_hc3_logreg_v1.json
 python -B scripts/ai_rate.py explain
 ```
 
-用 31 个可解释特征（句长分布、型例比、套话密度、段首重复等）做逻辑回归，再用 Platt 校准映射到 0–1。分布内输出分数带（偏低 / 不确定 / 偏高）、分窗 IQR 与前 8 项特征贡献；汉字不足 100 个时拒绝评分。超过 1400 字时按约 320 字切窗（最多 8 窗），每窗先做分布检查；异常窗不计分、其余窗口照常汇总，全部分窗异常才整篇拒分。部分窗口被剔除时 `coverage_status=partial`，首行写“有效窗口参考值（x/y 窗）”，汇总不代表全文；`full` 也不等于已确认属于训练分布。有效分数排序后用离散含端点分位法：`Q(p) = sorted[floor(p*(n-1)+0.5)]`（从 0 编号，半数向上，不插值）；IQR 为 Q(0.25)–Q(0.75)，单窗两端等于该窗，两窗为较低至较高分。总分 Q(0.5) 取有效窗口中位窗（偶数窗取较高中位），特征贡献同取该窗，逐窗状态、分数与贡献见 `window_checks`。
+默认省略/留空 `--genre` 不评分；不足 100 汉字优先返回 `insufficient`，其余未声明输入保留兼容状态 `out_of_domain` 并给出 `abstention_reason=genre_unspecified`，含义是缺少声明、无法确认适用范围，不是判定文本属于域外。显式声明不适用文体为 `genre_out_of_domain`，全部有效候选窗被特征门控排除为 `features_out_of_domain`。三者都省略 `score`、`score_iqr`、`band`；只返回原因与特征观察，CLI 仍返回 0（操作成功，不代表可评分）。`qa`、`Q&A`、`中文问答`、`encyclopedia` 等声明仅说明调用者确认了适用文体，不保证分布内，更不能为获得分数把散文改报为问答。
+
+用 31 个可解释特征（句长分布、型例比、套话密度、段首重复等）做逻辑回归，再用 Platt 校准映射到 0–1。分布内输出分数带（偏低 / 不确定 / 偏高）、分窗 IQR 与前 8 项特征贡献；汉字不足 100 个时拒绝评分。显式适用文体超过 1400 汉字时按句末/分号/省略号或段落边界切成约 320 字的原文连续窗口（最多 8 窗，等距保留首尾），保留标点、引号、换行及起始汉字偏移，不把原句统一改成句号；每窗先做分布检查；异常窗不计分、其余窗口照常汇总，全部分窗异常才整篇拒分。部分窗口被剔除时 `coverage_status=partial`，首行写“有效窗口参考值（x/y 窗）”，汇总不代表全文；`full` 也不等于已确认属于训练分布。有效分数排序后用离散含端点分位法：`Q(p) = sorted[floor(p*(n-1)+0.5)]`（从 0 编号，半数向上，不插值）；IQR 为 Q(0.25)–Q(0.75)，单窗两端等于该窗，两窗为较低至较高分。总分 Q(0.5) 取有效窗口中位窗（偶数窗取较高中位），特征贡献同取该窗，逐窗状态、分数与贡献见 `window_checks`。
 
 **只在训练分布内解读**：训练语料是中文问答/百科体（HC3-Chinese 5203 对）。同域测试 AUC 0.9243（95% CI 0.9124–0.9376）、EER 0.1613、Brier 0.1088；跨语料 C-ReD 只有 0.590；鲁迅《影的告别》误报 0.94。因此：
 
@@ -356,7 +360,7 @@ python -B scripts/evidence_measure.py
 
 | 项目 | 现状 |
 |---|---|
-| 自动化测试 | 341 项 unittest 无失败（5 项 C-ReD 语料测试按设计跳过）；`selftest.py` RC=0 |
+| 自动化测试 | 353 项 unittest 无失败（5 项 C-ReD 语料测试按设计跳过）；`selftest.py` RC=0 |
 | 语义评测 | `tests/eval/`：26 条路由用例、7 组改稿盲评、20 条语义保真探针、3 条长篇续写漂移、1 个文件模式注入样例；需另起模型会话按协议运行 |
 | 结构审计 | 全部文件 UTF-8 / LF；本地链接可达；84 篇 references 均有加载入口 |
 | 规则台账 | 41 条（加权 16 / 观察 15 / 状态 10），探针逐条驱动；10 条附 HC3 实测登记 |

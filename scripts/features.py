@@ -366,32 +366,44 @@ def vector(text):
 def windows(text, size=320, min_size=120, max_windows=8):
     """把长文本切成约 size 汉字的窗口，按句末标点收口。
 
-    返回 [(起始汉字偏移, 文本)]。少于 min_size 汉字的尾窗并入前一窗。
+    返回 [(起始汉字偏移, 原文连续切片)]，保留标点、引号和换行。
+    少于 min_size 汉字的尾窗并入前一窗；超限时按原序等距取样保留首尾。
     这是测量口径，不是文本质量判断：长文只有一个整体分时无法反映段落差异。
     """
-    sents = sentences(text)
-    if not sents:
+    if size < 1 or min_size < 0 or max_windows < 1:
+        raise ValueError('window size/max_windows must be positive; min_size nonnegative')
+    if not text or not text.strip():
         return []
-    out = []
-    buf = ""
-    buf_len = 0
-    offset = 0
-    for s in sents:
-        n = cjk_count(s)
-        if buf_len and buf_len + n > size:
-            out.append((offset, buf.strip()))
-            offset += buf_len
-            buf = ""
-            buf_len = 0
-        buf += s + "。"
-        buf_len += n
-    if buf.strip():
-        if buf_len < min_size and out:
-            out[-1] = (out[-1][0], out[-1][1] + buf.strip())
+    # Slice the original source rather than reconstructing sentences with “。”.
+    # End punctuation, closing quotes and paragraph spacing stay in their source
+    # order. Sentence extraction/training features retain their existing contract.
+    boundaries = [m.end() for m in re.finditer(r'[。！？!?；;…]+[”’」』）)]*(?:[ \t]*\n+)?|\n[ \t]*\n+', text)]
+    if not boundaries or boundaries[-1] != len(text):
+        boundaries.append(len(text))
+    spans, start = [], 0
+    for end in boundaries:
+        if end > start:
+            spans.append((start, end))
+            start = end
+    out, start, end, count, offset = [], 0, 0, 0, 0
+    for left, right in spans:
+        n = cjk_count(text[left:right])
+        if count and count + n > size:
+            out.append((offset, text[start:end]))
+            offset += count
+            start, count = left, 0
+        end = right
+        count += n
+    if end > start:
+        tail = text[start:end]
+        if count < min_size and out:
+            out[-1] = (out[-1][0], out[-1][1] + tail)
         else:
-            out.append((offset, buf.strip()))
+            out.append((offset, tail))
     if len(out) > max_windows:
         # 等距取样，保证首尾都在
+        if max_windows == 1:
+            return out[:1]
         step = (len(out) - 1) / float(max_windows - 1)
         out = [out[int(round(i * step))] for i in range(max_windows)]
     return out

@@ -167,8 +167,12 @@ def visible_markdown_lines(text):
     return output
 
 
-def has_content(text):
+def has_content(text, allow_quotes=False):
     """Reject obvious empty/template-only bodies, not a length/quality score."""
+    if allow_quotes:
+        # Authored letters/dialogue may use blockquotes. Unwrap before masking
+        # examples so quoted fences/comments/headings/placeholders stay empty.
+        text = re.sub(r'(?m)^[ \t]{0,3}(?:>[ \t]?)+', '', text)
     lines = []
     for line in visible_markdown_lines(text):
         clean = line.strip()
@@ -472,7 +476,7 @@ def novel_progress_errors(root, state, final=False):
             raise ProjectError('章节进度表含无法解析或重复的已完成章号')
         recorded.add(chapter)
     written = {u['sequence'] for u in state['units'] if u['status'] in ('drafted', 'revised')
-               and inside(root, u['file']).is_file() and has_content(read_text(root, u['file']))}
+               and inside(root, u['file']).is_file() and has_content(read_text(root, u['file']), allow_quotes=True)}
     expected = {u['sequence'] for u in state['units']} if final else written
     errors = []
     missing = sorted(expected - recorded)
@@ -521,7 +525,7 @@ def screenplay_errors(root, state, final):
             ordered = sorted(scene_positions)
             for index, (start, sid) in enumerate(ordered):
                 end = ordered[index + 1][0] if index + 1 < len(ordered) else len(body_lines)
-                if not has_content('\n'.join(body_lines[start + 1:end])):
+                if not has_content('\n'.join(body_lines[start + 1:end]), allow_quotes=True):
                     errors.append(f'{sid} 只有场标，没有动作/对白正文')
     seen, mapped_episodes = set(), {}
     for row in rows:
@@ -594,7 +598,7 @@ def inspect_project(root, state, final=False, require_reviews=True):
         path = inside(root, relative)
         if not path.is_file():
             errors.append(f'{uid} 正文文件缺失：{relative}')
-        elif not has_content(read_text(root, relative)):
+        elif not has_content(read_text(root, relative), allow_quotes=True):
             errors.append(f'{uid} 正文为空/仅有标题或占位符')
         if unit['status'] == 'planned':
             errors.append(f'{uid} 尚未记录为 drafted/revised')
@@ -614,7 +618,7 @@ def inspect_project(root, state, final=False, require_reviews=True):
         path = inside(root, relative)
         if not path.is_file():
             structural.append(f'必需项目文件缺失：{relative}')
-        elif digest_bytes(path.read_bytes()) == state['template_hashes'].get(relative):
+        elif digest_bytes(read_text(root, relative).encode('utf-8')) == state['template_hashes'].get(relative):
             errors.append(f'项目文件仍是未填写模板：{relative}')
         elif not read_text(root, relative).strip():
             errors.append(f'项目文件为空：{relative}')
@@ -628,7 +632,7 @@ def inspect_project(root, state, final=False, require_reviews=True):
                 import ledger_check
                 written = [u['sequence'] for u in state['units'] if u['status'] != 'planned'
                            and inside(root, u['file']).is_file()
-                           and has_content(read_text(root, u['file']))]
+                           and has_content(read_text(root, u['file']), allow_quotes=True)]
                 rep = ledger_check.run_checks(
                     str(root), cur_ch=max(written) if written else None,
                     cur_vol=state['project']['current_volume'], final=final,
@@ -661,12 +665,12 @@ def record_review(root, state, scope, reviewer, evidence, verdict, source):
     snap = snapshot(root, state)
     if not isinstance(state.get('checkpoint'), dict) or state['checkpoint'].get('fingerprint') != snap['fingerprint']:
         raise ProjectError('先 checkpoint；不能为未同步版本记录评阅')
-    if scope != 'final' and not has_content(read_text(root, unit_record(state, scope)['file'])):
+    if scope != 'final' and not has_content(read_text(root, unit_record(state, scope)['file']), allow_quotes=True):
         raise ProjectError('空正文不能登记评阅')
     path = inside(root, evidence)
     if not path.is_file() or not has_content(read_text(root, evidence)):
         raise ProjectError('评阅证据必须是项目内有内容的 UTF-8 文本')
-    if digest_bytes(path.read_bytes()) == state['template_hashes'].get('quality-review.md'):
+    if digest_bytes(read_text(root, evidence).encode('utf-8')) == state['template_hashes'].get('quality-review.md'):
         raise ProjectError('未填写的评阅模板不能作通过证据')
     if evidence in state['support_files'] or evidence in [u['file'] for u in state['units']] or evidence == STATE_FILE:
         raise ProjectError('评阅证据须独立于被评阅的正文/台账/状态文件')
