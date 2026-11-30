@@ -475,8 +475,10 @@ def predict_text(model, text, genre=None):
     mid = order[len(order) // 2]
     median = scores[mid]
     median_window = usable[mid]
-    p25 = scores[order[int(0.25 * (len(scores) - 1))]]
-    p75 = scores[order[int(0.75 * (len(scores) - 1))]]
+    # Discrete inclusive quantiles: sorted[floor(p * (n - 1) + 0.5)]. No interpolation;
+    # Q2 is the existing upper median representative window (score + features).
+    p25 = scores[order[(len(scores) - 1 + 2) // 4]]
+    p75 = scores[order[(3 * (len(scores) - 1) + 2) // 4]]
     coverage = "full" if len(usable) == len(segs) else "partial"
     result = {
         "tool": "ai_rate",

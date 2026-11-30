@@ -96,6 +96,34 @@ class PredictTest(unittest.TestCase):
         self.assertTrue(out["warnings"])
         self.assertIn("不是", out["note"])
 
+    def test_discrete_inclusive_quartiles_and_representative_window(self):
+        # Inclusive nearest order statistics, ties upward. Q2 remains an actual
+        # upper-median window, so its feature vector and score stay paired.
+        cases = [
+            ([0.4], [], [0.4, 0.4], 1),
+            ([0.2, 0.8], [], [0.2, 0.8], 2),
+            ([0.8, 0.2], [], [0.2, 0.8], 1),
+            ([0.9, 0.1, 0.5], [], [0.5, 0.9], 3),
+            ([0.9, 0.1, 0.7, 0.3], [], [0.3, 0.7], 3),
+            ([0.2, 0.99, 0.8], [1], [0.2, 0.8], 3),
+        ]
+        for scores, excluded, expected_iqr, expected_window in cases:
+            with self.subTest(scores=scores, excluded=excluded):
+                segs = [('w' + str(i), '窗口' + str(i)) for i in range(len(scores))]
+                vectors = [[i] for i in range(len(scores))]
+                with mock.patch.object(R.F, 'windows', return_value=segs), \
+                     mock.patch.object(R.F, 'vector', side_effect=vectors), \
+                     mock.patch.object(R, '_z_reasons', side_effect=lambda m, v: ['excluded'] if v[0] in excluded else []), \
+                     mock.patch.object(R, 'calibrated', side_effect=lambda m, vs: [scores[vs[0][0]]]), \
+                     mock.patch.object(R, '_ranked', side_effect=lambda m, v, *args: [{'window_vector': v[0]}]):
+                    out = R.predict_text(MODEL, '测' * 1500)
+                self.assertEqual(out['score_iqr'], expected_iqr)
+                self.assertEqual(out['score_window'], expected_window)
+                self.assertEqual(out['score'], scores[expected_window - 1])
+                self.assertEqual(out['top_features'], [{'window_vector': expected_window - 1}])
+                self.assertLessEqual(out['score_iqr'][0], out['score'])
+                self.assertLessEqual(out['score'], out['score_iqr'][1])
+
     def test_declared_genre_out_of_domain(self):
         out = R.predict_text(MODEL, HUMANISH, genre="fiction")
         self.assertEqual(out["status"], "out_of_domain")
