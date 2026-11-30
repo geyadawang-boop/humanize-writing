@@ -8,6 +8,7 @@
 它不做什么：
     - 不鉴定作者身份，不回答“这段是不是 AI 写的”；
     - 不预测知网、Turnitin、GPTZero、朱雀等外部产品的分数；
+    - 未声明文体默认不评分（abstain），不是将未知文体判为域外；
     - 对训练分布之外的文本（声明为小说、剧本、诗歌、公文等，或全部分窗特征
       检测判定为分布外）返回 status=out_of_domain，拒绝给总分，只保留特征观察；
       长文逐窗检查，个别窗口异常时只剔除该窗，其余有效窗口照常汇总。
@@ -15,7 +16,7 @@
 用法：
     python -B scripts/ai_rate.py train --corpora corpora/pairs --out models/zh_hc3_logreg_v1.json
     python -B scripts/ai_rate.py eval --model models/zh_hc3_logreg_v1.json
-    python -B scripts/ai_rate.py predict 稿子.md
+    python -B scripts/ai_rate.py predict 稿子.md   # 未声明文体：只观察，不评分
     python -B scripts/ai_rate.py predict 稿子.md --json --genre qa
     python -B scripts/ai_rate.py predict 小说.md --genre fiction   # 分布外，不给分
     python -B scripts/ai_rate.py explain        # 打印特征清单与证据编号
@@ -376,7 +377,9 @@ def _normalize_genre(genre):
 
 
 def _genre_reasons(genre):
-    if not genre or _normalize_genre(genre) in IN_DOMAIN_GENRES:
+    if not genre or not genre.strip():
+        return ['未声明文体：默认不评分（abstain），请仅在确属中文问答/百科时显式声明 --genre qa 或 encyclopedia；不能为获得分数改报文体。']
+    if _normalize_genre(genre) in IN_DOMAIN_GENRES:
         return []
     return [
         "声明文体「%s」不属于训练分布（%s），模型未在该文体上校准。"
@@ -445,6 +448,8 @@ def predict_text(model, text, genre=None):
         result = {
             "tool": "ai_rate",
             "status": "out_of_domain",
+            "abstention_reason": ("genre_unspecified" if not genre or not genre.strip()
+                                   else "genre_out_of_domain" if genre_reasons else "features_out_of_domain"),
             "model": model["model_name"],
             "chars": chars,
             "windows": len(segs),
@@ -454,8 +459,10 @@ def predict_text(model, text, genre=None):
             "reasons": reasons,
             "warnings": warns,
             "is_authorship_judgment": False,
-            "message": "该文本不在模型训练分布内（声明文体或全部分窗特征异常），不提供总分与分数带；下列特征观察按整篇向量计算，只用于定位句子，不代表 AI 参与度。",
-            "note": "分布外拒给分是适用边界，不是对文本来源的判断；声明文体不在分布内或全部分窗异常时才拒绝整篇汇总。",
+            "message": ("缺少文体声明，无法确认适用范围：默认不评分；" if not genre or not genre.strip()
+                        else "声明文体不适用或全部分窗特征异常，不提供总分与分数带；")
+                       + "下列特征观察按整篇向量计算，只用于定位句子，不代表 AI 参与度。",
+            "note": "拒绝给分是适用边界，不是对文本来源的判断；未声明文体、声明文体不在分布内或全部分窗异常时拒绝整篇汇总。",
         }
         if len(segs) > 1 and not genre_reasons:
             result["window_checks"] = [
@@ -656,7 +663,7 @@ def main(argv=None):
     p = sub.add_parser("predict", help="给文本打分")
     p.add_argument("paths", nargs="+")
     p.add_argument("--model", default=os.path.join(ROOT, "models", "zh_hc3_logreg_v1.json"))
-    p.add_argument("--genre", default=None, help="声明文体；仅问答/百科的精确别名（qa、q&a、encyclopedia 等）给分，混合或未知声明返回 out_of_domain")
+    p.add_argument("--genre", default=None, help="省略/空白默认不评分；仅显式声明问答/百科的精确别名（qa、q&a、encyclopedia 等）给分，混合或未知声明返回 out_of_domain")
     p.add_argument("--json", action="store_true")
 
     e = sub.add_parser("eval", help="在项目内外部集上评估")

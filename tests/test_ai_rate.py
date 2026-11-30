@@ -7,6 +7,7 @@
 3. 模型文件里的指标与校准表必须存在，报告不能凭空引用；
 4. 分布外文本返回 out_of_domain 且不给分；长文逐窗检查，个别异常窗剔除后其余
    有效窗口照常汇总，分数与贡献取自同一有效窗口；全部分窗异常才整篇拒分。
+   未声明文体默认不评分，显式适用声明才进入以上给分流程。
 """
 import importlib.util
 import io
@@ -116,13 +117,34 @@ class PredictTest(unittest.TestCase):
                      mock.patch.object(R, '_z_reasons', side_effect=lambda m, v: ['excluded'] if v[0] in excluded else []), \
                      mock.patch.object(R, 'calibrated', side_effect=lambda m, vs: [scores[vs[0][0]]]), \
                      mock.patch.object(R, '_ranked', side_effect=lambda m, v, *args: [{'window_vector': v[0]}]):
-                    out = R.predict_text(MODEL, '测' * 1500)
+                    out = R.predict_text(MODEL, '测' * 1500, genre="qa")
                 self.assertEqual(out['score_iqr'], expected_iqr)
                 self.assertEqual(out['score_window'], expected_window)
                 self.assertEqual(out['score'], scores[expected_window - 1])
                 self.assertEqual(out['top_features'], [{'window_vector': expected_window - 1}])
                 self.assertLessEqual(out['score_iqr'][0], out['score'])
                 self.assertLessEqual(out['score'], out['score_iqr'][1])
+
+    def test_unspecified_genre_abstains_without_claiming_domain(self):
+        for genre in (None, '', ' \t '):
+            with self.subTest(genre=genre):
+                out = R.predict_text(MODEL, HUMANISH, genre=genre)
+                self.assertEqual(out['status'], 'out_of_domain')
+                self.assertEqual(out['abstention_reason'], 'genre_unspecified')
+                for key in ('score', 'score_iqr', 'band', 'score_window'):
+                    self.assertNotIn(key, out)
+                report = R.format_report(out)
+                self.assertIn('缺少文体声明', report)
+                self.assertNotIn('该文本不在模型训练分布内', report)
+                self.assertEqual(out['top_features'], R._ranked(MODEL, R.F.vector(HUMANISH)))
+
+    def test_100_and_1400_cjk_boundaries_with_explicit_domain(self):
+        for size in (99, 100, 1400, 1401):
+            with self.subTest(size=size), mock.patch.object(R.F, 'vector', return_value=MODEL['mu']):
+                out = R.predict_text(MODEL, '汉' * size, genre='qa')
+                self.assertEqual(out['status'], 'insufficient' if size < 100 else 'ok')
+                if size == 1400:
+                    self.assertEqual(out['windows'], 1)
 
     def test_declared_genre_out_of_domain(self):
         out = R.predict_text(MODEL, HUMANISH, genre="fiction")
@@ -156,7 +178,7 @@ class PredictTest(unittest.TestCase):
         )
         for n, mult, expect in cases:
             with self.subTest(n=n, mult=mult):
-                _, reasons = R.domain_check(MODEL, HUMANISH, vec_with_z(n, mult))
+                _, reasons = R.domain_check(MODEL, HUMANISH, vec_with_z(n, mult), genre="qa")
                 self.assertEqual(bool(reasons), expect)
 
     def test_one_window_out_of_domain_is_excluded(self):
@@ -170,7 +192,7 @@ class PredictTest(unittest.TestCase):
             return original(seg)
 
         with mock.patch.object(R.F, "vector", side_effect=fake_vector):
-            out = R.predict_text(MODEL, LONG_DOMAIN_TEXT)
+            out = R.predict_text(MODEL, LONG_DOMAIN_TEXT, genre="qa")
         self.assertEqual(out["status"], "ok")
         self.assertEqual(len(out["window_checks"]), out["windows"])
         self.assertEqual(out["usable_windows"], out["windows"] - 1)
@@ -192,7 +214,7 @@ class PredictTest(unittest.TestCase):
 
     def test_all_windows_out_of_domain_rejects_text(self):
         with mock.patch.object(R.F, "vector", return_value=vec_with_z(6, 5.0)):
-            out = R.predict_text(MODEL, LONG_DOMAIN_TEXT)
+            out = R.predict_text(MODEL, LONG_DOMAIN_TEXT, genre="qa")
         self.assertEqual(out["status"], "out_of_domain")
         self.assertEqual(out["usable_windows"], 0)
         self.assertNotIn("score", out)
@@ -204,7 +226,7 @@ class PredictTest(unittest.TestCase):
 
     def test_single_window_out_of_domain_rejects_text(self):
         with mock.patch.object(R.F, "vector", return_value=vec_with_z(6, 5.0)):
-            out = R.predict_text(MODEL, HUMANISH)
+            out = R.predict_text(MODEL, HUMANISH, genre="qa")
         self.assertEqual(out["status"], "out_of_domain")
         self.assertNotIn("score", out)
         self.assertNotIn("window_checks", out)
@@ -232,7 +254,7 @@ class PredictTest(unittest.TestCase):
 
     def test_long_text_windows_aligned(self):
         self.assertGreater(R.cjk_len(LONG_DOMAIN_TEXT), 1400)
-        out = R.predict_text(MODEL, LONG_DOMAIN_TEXT)
+        out = R.predict_text(MODEL, LONG_DOMAIN_TEXT, genre="qa")
         self.assertEqual(out["status"], "ok")
         self.assertGreater(out["windows"], 1)
         self.assertEqual(out["usable_windows"], out["windows"])
@@ -246,7 +268,7 @@ class PredictTest(unittest.TestCase):
         )
 
     def test_iqr_brackets_score(self):
-        out = R.predict_text(MODEL, LONG_AIISH)
+        out = R.predict_text(MODEL, LONG_AIISH, genre="qa")
         self.assertEqual(out["status"], "ok")
         self.assertGreaterEqual(out["windows"], 1)
         self.assertLessEqual(out["windows"], 8)
@@ -254,8 +276,8 @@ class PredictTest(unittest.TestCase):
         self.assertLessEqual(out["score_iqr"][1], 1.0)
 
     def test_deterministic(self):
-        a = R.predict_text(MODEL, HUMANISH)["score"]
-        b = R.predict_text(MODEL, HUMANISH)["score"]
+        a = R.predict_text(MODEL, HUMANISH, genre="qa")["score"]
+        b = R.predict_text(MODEL, HUMANISH, genre="qa")["score"]
         self.assertEqual(a, b)
 
     def test_band_boundaries(self):
@@ -271,13 +293,31 @@ class CliTest(unittest.TestCase):
             p.write_text(HUMANISH, encoding="utf-8")
             buf = io.StringIO()
             with redirect_stdout(buf):
-                rc = R.main(["predict", str(p), "--json"])
+                rc = R.main(["predict", str(p), "--json", "--genre", "qa"])
             self.assertEqual(rc, 0)
             data = json.loads(buf.getvalue())
             self.assertEqual(data["results"][0]["result"]["status"], "ok")
         finally:
             if p.exists():
                 p.unlink()
+
+    def test_cli_default_is_observation_only(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'prose.md'
+            path.write_text(HUMANISH, encoding='utf-8')
+            for flags in ([], ['--json'], ['--genre', '   ', '--json']):
+                out = io.StringIO()
+                with redirect_stdout(out):
+                    self.assertEqual(R.main(['predict', str(path)] + flags), 0)
+                text = out.getvalue()
+                if '--json' in flags:
+                    result = json.loads(text)['results'][0]['result']
+                    self.assertEqual(result['abstention_reason'], 'genre_unspecified')
+                    self.assertNotIn('score', result)
+                else:
+                    self.assertIn('缺少文体声明', text)
+                    self.assertNotIn('参考值', text)
 
     def test_explain_runs(self):
         buf = io.StringIO()

@@ -76,6 +76,29 @@ class WindowTest(unittest.TestCase):
         self.assertEqual(len(wins), 1)
         self.assertIn("第一段", wins[0][1])
 
+    def test_windows_preserve_source_punctuation_whitespace_and_offsets(self):
+        text = ('“他来了？”她问！\n\n屋外仍下着雨；他站着……\n她说：回来吧。' * 20)
+        windows = F.windows(text, size=50, min_size=10, max_windows=100)
+        self.assertEqual(''.join(seg for _, seg in windows), text)
+        offset = 0
+        for actual, seg in windows:
+            self.assertEqual(actual, offset)
+            offset += F.cjk_count(seg)
+        for delimiter in ('；', ';', '…', '？', '！'):
+            source = delimiter.join(['甲' * 200, '乙' * 200, '丙' * 200])
+            self.assertEqual(len(F.windows(source)), 3)
+            self.assertEqual(''.join(x[1] for x in F.windows(source)), source)
+
+    def test_window_cap_selects_original_slices_and_merges_short_tail(self):
+        source = ''.join(('第' + str(i) + '段：' + '汉' * 130 + '！\n\n') for i in range(12)) + '尾声。'
+        full = F.windows(source, size=150, max_windows=100)
+        selected = F.windows(source, size=150, max_windows=8)
+        self.assertEqual(selected[0], full[0])
+        self.assertEqual(selected[-1], full[-1])
+        self.assertTrue(all(item in full for item in selected))
+        self.assertTrue(full[-1][1].endswith('尾声。'))
+        self.assertEqual(F.windows(source, max_windows=1)[0][0], 0)
+
     def test_long_text_window_cap(self):
         wins = F.windows(PARA * 40, size=320, max_windows=8)
         self.assertLessEqual(len(wins), 8)

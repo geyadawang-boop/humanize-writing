@@ -15,7 +15,8 @@
     五、受保护内容核对（frontmatter/代码/链接/标题/表格/ID 的机械比对）
 
 分数口径与 ai_smell_lint.py 完全一致：只表示本规则集的加权命中，不判作者身份、
-文学质量或外部检测结果；两稿分数之差也不能单独证明改稿收益，仍要按问题逐条核读。
+文学质量或外部检测结果；仅两稿可评分且语言/实际规则范围一致时比较数值，
+不可评分或不同口径不报告改善；英文按 ASCII 词形近似计词。仍要按问题逐条核读。
 """
 import argparse
 import difflib
@@ -43,16 +44,29 @@ def profile(text, genre, language):
     issues, status, score = lint.evaluate(text, genre, language,
                                           fingerprint=True, candidates=True)
     body = lint.strip_markdown(text)
-    lens = [lint.chinese_len(s) for s in lint.sentences(body)]
+    chars, words = lint.chinese_len(body), lint.ascii_word_len(body)
+    scope = language if language != 'auto' else (
+        'zh' if chars >= lint.MIN_CHARS else 'mixed_unconfirmed' if chars and words
+        else 'ascii' if words else 'unconfirmed')
+    rule_scope = 'chinese_full' if chars >= lint.MIN_CHARS else 'wordlist'
+    count = lint.ascii_word_len if scope in ('en', 'ascii') else (
+        (lambda value: lint.chinese_len(value) + lint.ascii_word_len(value)) if scope in ('mixed', 'mixed_unconfirmed')
+        else lint.chinese_len)
+    source_sents = lint.sentences(body) if scope == 'zh' else re.split(r'[.!?。！？；;]+|\n\s*\n', body)
+    lens = [count(value) for value in source_sents if count(value)]
+    paras = lint.paragraphs(body) if scope == 'zh' else [p for p in lint.raw_paragraphs(body) if count(p)]
     weighted = [(w, m) for w, m in issues if w]
     observed = [(w, m) for w, m in issues if not w and tag_of(m) not in STATUS_TAGS]
     return {
-        "score": score,
+        "score": score if status == "ok" else None,
+        "language_scope": scope,
+        "rule_scope": rule_scope,
+        "ascii_words": words,
         "status": status,
         "label": lint.label_of(score, status),
         "chars": lint.chinese_len(body),
         "sentences": len(lens),
-        "paragraphs": len(lint.paragraphs(body)),
+        "paragraphs": len(paras),
         "mean_len": (sum(lens) / float(len(lens))) if lens else 0.0,
         "weight_total": sum(w for w, _ in weighted),
         "weighted_n": len(weighted),
@@ -60,6 +74,21 @@ def profile(text, genre, language):
         "observed": observed,
         "issues": issues,
     }
+
+
+def comparable(before, after):
+    return (before['status'] == after['status'] == 'ok'
+            and before['language_scope'] == after['language_scope']
+            and before['rule_scope'] == after['rule_scope'])
+
+
+def conclusion(before, after):
+    if not comparable(before, after):
+        return ('不作数值改善比较：改前 %s（%s/%s），改后 %s（%s/%s）；只保留线索与结构观察，'
+                '未检出不代表已解决。' % (before['status'], before['language_scope'], before['rule_scope'],
+                                     after['status'], after['language_scope'], after['rule_scope']))
+    return ('静态线索分 %d → %d，加权命中合计 %d → %d；分数变化不等于质量改善。'
+            % (before['score'], after['score'], before['weight_total'], after['weight_total']))
 
 
 def metric_rows(before, after):
@@ -70,25 +99,41 @@ def metric_rows(before, after):
         ("有效中文字", "chars", None, 0),
         ("句数", "sentences", None, 0),
         ("段数", "paragraphs", None, 0),
-        ("平均句长", "mean_len", None, 1),
+        ("ASCII 词数（声明英文时计词）", "ascii_words", None, 0),
+        ("平均句长（%s）" % {'en': '词/句', 'ascii': 'ASCII词形/句（语言未确认）',
+                           'mixed': '中文字+ASCII词/句', 'mixed_unconfirmed': '中文字+ASCII词/句（语言未确认）'}.get(
+            before['language_scope'], '中文字/句') if before['language_scope'] == after['language_scope']
+         else "平均句长（两稿计量单位不同）", "mean_len", None, 1),
     ]
     out = []
     for label, key, better, digits in rows:
         old, new = before[key], after[key]
-        delta = new - old
+        delta = new - old if old is not None and new is not None else None
+        if not comparable(before, after) and key in ('score', 'weight_total', 'weighted_n', 'mean_len'):
+            delta = None
         judgement = ""
-        if better == "low" and delta:
+        if comparable(before, after) and better == "low" and delta:
             judgement = "改善" if delta < 0 else "变差"
         out.append((label, old, new, delta, digits, judgement))
     return out
 
 
 def _num(value, digits):
-    return ("%." + str(digits) + "f") % value
+    return '不评分' if value is None else ("%." + str(digits) + "f") % value
 
 
-def after_state(before_item, after):
+def metric_change(delta, digits, judgement):
+    if delta is None:
+        return '不比较'
+    if delta == 0:
+        return '持平'
+    return ('+' if delta > 0 else '') + _num(delta, digits) + ('（%s）' % judgement if judgement else '')
+
+
+def after_state(before_item, after, can_compare=True):
     """同一标签在改后稿里的状态：已消失 / 仍命中（权重变化）。"""
+    if not can_compare:
+        return '不可比较，未检出不代表已解决'
     tag, weight = before_item
     hit = next((w for w, m in after["issues"] if tag_of(m) == tag), None)
     if hit is None:
@@ -226,12 +271,7 @@ def build_md(before_text, after_text, before, after, name0, name1, semantic, tit
                  "分数下降不等于改稿一定变好，须按条目核读。"
                  % (name0, name1, lint.RULESET_VERSION))
     parts.append("")
-    verdict = "未变" if before["score"] == after["score"] else (
-        "下降 %d" % (before["score"] - after["score"]) if after["score"] < before["score"]
-        else "上升 %d" % (after["score"] - before["score"]))
-    parts.append("**结论**：静态线索分 %d → %d（%s），加权命中合计 %d → %d。"
-                 % (before["score"], after["score"], verdict,
-                    before["weight_total"], after["weight_total"]))
+    parts.append("**结论**：" + conclusion(before, after))
     parts.append("")
 
     parts.append("## 一、指标前后对比")
@@ -239,10 +279,7 @@ def build_md(before_text, after_text, before, after, name0, name1, semantic, tit
     parts.append("| 指标 | 改前 | 改后 | 变化 |")
     parts.append("| --- | ---: | ---: | --- |")
     for label, old, new, delta, digits, judgement in metric_rows(before, after):
-        if delta == 0:
-            change = "持平"
-        else:
-            change = "%+s%s" % (_num(delta, digits), ("（%s）" % judgement) if judgement else "")
+        change = metric_change(delta, digits, judgement)
         parts.append("| %s | %s | %s | %s |" % (label, _num(old, digits), _num(new, digits), change))
     parts.append("")
 
@@ -252,9 +289,9 @@ def build_md(before_text, after_text, before, after, name0, name1, semantic, tit
     parts.append("")
     if before["weighted"]:
         for w, m in sorted(before["weighted"], key=lambda x: -x[0]):
-            parts.append("- **%d** %s（改后：%s）" % (w, m, after_state((tag_of(m), w), after)))
+            parts.append("- **%d** %s（改后：%s）" % (w, m, after_state((tag_of(m), w), after, comparable(before, after))))
     else:
-        parts.append("- 无加权命中。")
+        parts.append("- " + ("无加权命中。" if comparable(before, after) else "当前范围不可比较；未检出不表示无问题。"))
     parts.append("")
     parts.append("### 零权重观察（只标位置，不作改写依据）")
     parts.append("")
@@ -360,13 +397,11 @@ def build_html(before_text, after_text, before, after, name0, name1, semantic, t
                '分数口径与 ai_smell_lint 规则集 %s 一致：只表示加权命中，'
                '不判作者身份、文学质量或外部检测结果。</p>'
                % (e(name0), e(name1), e(lint.RULESET_VERSION)))
-    out.append("<p><strong>结论</strong>：静态线索分 %d → %d，加权命中合计 %d → %d。</p>"
-               % (before["score"], after["score"], before["weight_total"], after["weight_total"]))
+    out.append("<p><strong>结论</strong>：%s</p>" % e(conclusion(before, after)))
 
     out.append("<h2>一、指标前后对比</h2><table><tr><th>指标</th><th>改前</th><th>改后</th><th>变化</th></tr>")
     for label, old, new, delta, digits, judgement in metric_rows(before, after):
-        change = "持平" if delta == 0 else "%+s%s" % (
-            _num(delta, digits), ("（%s）" % judgement) if judgement else "")
+        change = metric_change(delta, digits, judgement)
         out.append("<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>"
                    % (e(label), _num(old, digits), _num(new, digits), e(change)))
     out.append("</table>")
@@ -375,9 +410,9 @@ def build_html(before_text, after_text, before, after, name0, name1, semantic, t
     if before["weighted"]:
         for w, m in sorted(before["weighted"], key=lambda x: -x[0]):
             out.append("<li><strong>%d</strong> %s（改后：%s）</li>"
-                       % (w, e(m), e(after_state((tag_of(m), w), after))))
+                       % (w, e(m), e(after_state((tag_of(m), w), after, comparable(before, after)))))
     else:
-        out.append("<li>无加权命中。</li>")
+        out.append("<li>%s</li>" % ("无加权命中。" if comparable(before, after) else "当前范围不可比较；未检出不表示无问题。"))
     out.append("</ul><h3>零权重观察（只标位置，不作改写依据）</h3><ul>")
     if before["observed"]:
         for _, m in before["observed"]:
@@ -492,10 +527,9 @@ def main(argv=None):
                         args.before, args.after, semantic, args.title)
     out = args.out or ("%s.%s" % (DEFAULT_OUT, args.format))
     Path(out).write_text(page, encoding="utf-8")
-    print("报告 → %s（分数 %d → %d，加权命中 %d → %d）"
-          % (out, before["score"], after["score"], before["weight_total"], after["weight_total"]))
+    print("报告 → %s\n%s" % (out, conclusion(before, after)))
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main())

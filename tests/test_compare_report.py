@@ -124,6 +124,66 @@ class CompareReportTests(unittest.TestCase):
         self.assertIn("| 候选 | 判读 | 说明 |", text)
         self.assertIn("同义重命名 | 确认", text)
 
+    def test_unscoreable_reports_do_not_show_improvement_or_resolved_hits(self):
+        samples = [('short', '太短。'), ('limited', 'important framework ' * 100),
+                   ('unsupported', 'これは文章です。' * 40)]
+        for status, after in samples:
+            for fmt in ('md', 'html'):
+                with self.subTest(status=status, fmt=fmt):
+                    self.after.write_text(after, encoding='utf-8')
+                    code, out, stdout, _ = self.build(fmt=fmt)
+                    self.assertEqual(code, 0)
+                    report = out.read_text(encoding='utf-8')
+                    self.assertIn('不作数值改善比较', report)
+                    self.assertIn('不比较', report)
+                    self.assertIn('不评分', report)
+                    self.assertNotIn('（改善）', report)
+                    self.assertNotIn('改后：已消失', report)
+                    self.assertIn('未检出不代表已解决', report)
+                    self.assertIn('不作数值改善比较', stdout)
+
+    def test_english_counts_sentences_paragraphs_and_mean_in_words(self):
+        # 108 words, 16 sentences, four paragraphs; English structure is a
+        # descriptive approximation, not a reuse of CJK-filtered lint sentences.
+        para = 'One two three four five six seven. ' * 3 + 'One two three four five six.'
+        text = '\n\n'.join([para] * 4)
+        profile = REPORT.profile(text, 'general', 'en')
+        self.assertEqual(profile['ascii_words'], 108)
+        self.assertEqual(profile['sentences'], 16)
+        self.assertEqual(profile['paragraphs'], 4)
+        self.assertEqual(profile['mean_len'], 6.75)
+        auto = REPORT.profile(text, 'general', 'auto')
+        self.assertEqual(auto['status'], 'limited')
+        self.assertIsNone(auto['score'])
+        self.assertEqual((auto['ascii_words'], auto['sentences'], auto['paragraphs'], auto['mean_len']),
+                         (108, 16, 4, 6.75))
+        for fmt in ('md', 'html'):
+            self.before.write_text(text, encoding='utf-8')
+            self.after.write_text(text, encoding='utf-8')
+            code, out, _, _ = self.build('--language', 'en', fmt=fmt)
+            self.assertEqual(code, 0)
+            report = out.read_text(encoding='utf-8')
+            self.assertIn('词/句', report)
+            self.assertIn('108', report)
+            self.assertIn('ASCII 词数', report)
+
+    def test_comparability_tracks_enabled_lint_path_not_one_latin_word(self):
+        plain = '他们沿着河岸走到渡口，看见灯火照亮了船身。' * 10
+        before = REPORT.profile(plain, 'general', 'auto')
+        after = REPORT.profile(plain + ' Python USB', 'general', 'auto')
+        self.assertTrue(REPORT.comparable(before, after))
+        below = REPORT.profile('汉' * 99 + ' word' * 100, 'general', 'mixed')
+        above = REPORT.profile('汉' * 100 + ' word' * 100, 'general', 'mixed')
+        self.assertEqual((below['status'], above['status']), ('ok', 'ok'))
+        self.assertFalse(REPORT.comparable(below, above))
+        for fmt in ('md', 'html'):
+            render = REPORT.build_md if fmt == 'md' else REPORT.build_html
+            report = render('before', 'after', below, above, 'a', 'b', None, 'title')
+            self.assertIn('不作数值改善比较', report)
+            self.assertNotIn('（改善）', report)
+        en = REPORT.profile('A clear note explains a practical task. ' * 20, 'general', 'en')
+        self.assertFalse(REPORT.comparable(before, en))
+
     def test_bad_inputs_return_two(self):
         code, _, err = run([str(self.before), str(self.base / "missing.md")])
         self.assertEqual(code, 2)

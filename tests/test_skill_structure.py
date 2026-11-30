@@ -158,9 +158,14 @@ class SkillStructureTests(unittest.TestCase):
                          'package.json 主次版本必须与 SKILL.md 一致')
         self.assertEqual(pkg['repository']['url'],
                          'git+https://github.com/geyadawang-boop/humanize-writing.git')
-        for entry in ('SKILL.md', 'references/', 'scripts/', 'templates/', 'tests/'):
+        for entry in ('SKILL.md', 'references/', 'scripts/', 'templates/', 'tests/*.py',
+                      'tests/corpus_cred/SOURCES.md', 'tests/corpus_cred/MANIFEST.md'):
             self.assertIn(entry, pkg['files'], f'files 白名单缺少 {entry}')
         self.assertNotIn('.git', pkg['files'])
+        self.assertNotIn('tests/', pkg['files'])
+        self.assertEqual(sorted(x for x in pkg['files'] if 'corpus_cred' in x),
+                         ['tests/corpus_cred/MANIFEST.md', 'tests/corpus_cred/SOURCES.md'])
+        self.assertFalse(any(x.startswith('tests/') and '**' in x for x in pkg['files']))
         self.assertEqual(pkg.get('bin'), {'humanize-writing': 'scripts/install.mjs'},
                          '只允许安装器入口，不提供评分或检测 CLI')
 

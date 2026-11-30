@@ -101,6 +101,34 @@ class ProjectTest(unittest.TestCase):
             wp.record_review(self.root, state, scope, '测试夹具辅助评阅', 'reviews/reader.md', 'pass', 'assisted')
         wp.save_state(self.root, state)
 
+    def test_authored_blockquote_chapter_can_review_and_complete(self):
+        self.healthy(reviewed=False)
+        path = self.root / 'manuscript/CH001.md'
+        body = path.read_text(encoding='utf-8')
+        quoted = '\n'.join('> ' + line for line in body.splitlines()) + '\n'
+        path.write_text(quoted, encoding='utf-8')
+        self.assertEqual(self.command('checkpoint', str(self.root))[0], 0)
+        self.add_reviews(wp.load_state(self.root))
+        self.assertEqual(self.command('complete', str(self.root))[0], 0)
+        self.assertEqual(self.command('check', str(self.root), '--final')[0], 0)
+        self.assertEqual(path.read_text(encoding='utf-8'), quoted)
+
+    def test_quote_support_keeps_placeholder_example_and_review_gates(self):
+        for prefix in ('> ', '>', '   > ', '>> ', '> > '):
+            with self.subTest(prefix=prefix):
+                self.assertTrue(wp.has_content(prefix + '她在信里写下了自己的选择。', allow_quotes=True))
+                for body in ('# 标题', 'TODO', '正文', '<!-- 她走了 -->', '```text\n她走了\n```'):
+                    quoted = '\n'.join(prefix + line for line in body.splitlines())
+                    self.assertFalse(wp.has_content(quoted, allow_quotes=True), quoted)
+        self.healthy(reviewed=False)
+        self.write('reviews/quoted.md', '> 这份评阅只有正文引用，没有评阅者自己的判断。')
+        state = wp.load_state(self.root)
+        with self.assertRaises(wp.ProjectError):
+            wp.record_review(self.root, state, 'CH001', '测试辅助评阅', 'reviews/quoted.md', 'pass', 'assisted')
+        self.write('reviews/blank.md', (wp.TEMPLATES / 'quality-review.md').read_text(encoding='utf-8'))
+        with self.assertRaises(wp.ProjectError):
+            wp.record_review(self.root, state, 'CH001', '测试辅助评阅', 'reviews/blank.md', 'pass', 'assisted')
+
     def test_empty_project_cannot_complete(self):
         wp.init_project(self.root, 'novel', '短篇小说', 2, '空项目')
         code, _ = self.command('check', str(self.root), '--final')

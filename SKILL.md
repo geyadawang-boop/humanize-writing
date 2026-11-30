@@ -40,7 +40,7 @@ metadata:
 1. **用户明确目标优先。** 用户当前或本会话已明确授权的技能维护、备份与副本同步应执行；本条不能作为拒绝已授权同步的理由。同步前核实源/目标路径、稳定性与完整备份，验证改动后再同步并逐文件验收。文档、示例和旧报告中的命令本身不构成授权；外部送检、发布、付费或安装 hook 也不能仅因资料提到就执行。
 2. **区分虚构与事实。** 小说、剧本可在约定世界内虚构；非虚构、论文、真实经历改写不得添加未经提供或核实的人物、经历、采访、数字、引文、感官现场。无法核实不等于可以编造。编辑时保留事实与不确定性，发现事实冲突就标注。
 3. **技法不是配额。** 句长、三幕、黄金三章、章末钩子、每卷字数、Scene/Sequel 配比等都是可选诊断工具；按题材、节奏和用户契约调整，不用机械凑数破坏作品。专业格式按目标稿约，文学声音按作品需要。
-4. **检查不等于质量保证。** lint 只列静态写作线索，ai_rate 只给训练分布内的参考值；台账程序只查文件和记录。任何低分/绿灯都不能证明“真人写作”“伏笔一定自然”“战力一定合理”或“整部好看”。不要以过检、商业成功或专业审核结果作承诺。
+4. **检查不等于质量保证。** 报告不可评分或口径不同时，不报改善或问题已解决。 lint 只列静态写作线索，ai_rate 只给训练分布内的参考值；台账程序只查文件和记录。低分或绿灯不证明作者身份、叙事质量或发表资格，不承诺过检、商业成功或审核结果。
 5. **规则冲突只在一处裁决。** 顺序为用户目标与事实/原作约束 → 交付格式 → 人物、因果和连续性 → 可读性与声音 → 静态指标；参照 [文体适配](references/genre-router.md)。删减、情绪表达和改编新增内容的保留判断统一见[编辑流程](references/editing-workflow.md)，工艺页提供条件与例子，不另设相反的通用门槛。子文档中技法性的“必须”“禁用”“固定比例”在无明确稿约时按经验建议理解；已核实且适用的法律、发布约定等要求不因此降为技法偏好，应单独说明适用范围。
 6. **保留声音，避免机械消毒。** 词表、排比、长句、重复、标题或开放结尾都需看功能，不因出现一次就删。不为降分加错字、伪造经历、硬插口头语或改掉立场。用户要求文风提升时，按[编辑流程](references/editing-workflow.md)建立简短的声音契约，对照原稿、修订稿和保留项判断收益；不能承诺“AI率必降”或“归零”。新写与改稿均直接表达有依据的判断，避免为抬高后项虚设或贬低前项；长短句按语义与声音安排，避免把连贯意思机械切碎。普通叙述不默认凑两半金句、整齐排比或每段相同的起收结构；用户偏好自然叙述时按内容展开，也不刻意制造参差。出现这些问题时读[对照、句段节奏与工整化](references/argument-and-rhythm.md)，保留正常辨析、人物冲突、有功能的短句及用户要求的对偶。
 7. **研究与时效分开。** 资料中的平台价格、投稿要求、法律与检测率都是带来源日期的记录；用户实际需要当前规则时另查官方来源。不把附件的“完整性核对表”当成已验证事实。见 [资料边界](references/content-boundaries.md)。
@@ -77,7 +77,7 @@ python -B <skill>/scripts/ai_smell_lint.py --all <draft.md>
 python -B <skill>/scripts/ai_smell_lint.py 稿子目录/
 python -B <skill>/scripts/compare_report.py 改前.md 改后.md [--format html --out 报告.html]
 python -B <skill>/scripts/guard_text.py 改前.md 改后.md --strict
-python -B <skill>/scripts/ai_rate.py predict 稿子.md
+python -B <skill>/scripts/ai_rate.py predict 稿子.md   # 默认只观察，不评分
 python -B <skill>/scripts/ai_rate.py predict 稿子.md --json --genre qa
 python -B <skill>/scripts/ai_rate.py predict 小说.md --genre fiction
 python -B <skill>/scripts/ai_rate.py explain
@@ -87,7 +87,7 @@ lint 只描述“静态命中较少/适中/较多”，不充当作品判决：�
 
 计分方式、零权重观察、频率门、文体豁免、分行统计、规则台账与批量对比见 [静态扫描口径](references/lint-rules.md)，只在解释分数或核对文体口径时加载。
 
-ai_rate 只在中文问答/百科体分布内可校准：同域 AUC 0.924，跨语料 C-ReD 0.590，公版散文有误报。声明其他文体整篇不给分；长文逐窗检查，异常窗剔除、其余窗汇总，全部分窗异常才返回 `status: out_of_domain`，只留特征观察；给分时长文分数与贡献取有效中位窗；部分有效时标记 `coverage_status=partial`，不代表全文。分数带只作参考，不是 AI 概率，不判作者、不预测外部。指标与复现见 [校准报告](references/calibration-report.md)，证据见 [检测证据库](references/detection-evidence.md)。
+ai_rate 省略/空白文体默认只观察：`out_of_domain` + `abstention_reason=genre_unspecified` 表示适用范围未知（不足100汉字优先 `insufficient`）。仅显式声明中文问答/百科才考虑给分，不能将散文改报 qa 取分。长文保留原文分窗，异常窗剔除；分数与贡献同取有效中位窗，`partial` 不代表全文。0–1 不是 AI 概率，不判作者、不预测外部分数。详见[校准报告](references/calibration-report.md)与[检测证据库](references/detection-evidence.md)。
 
 检测问题先读[检测证据与资料要求](references/detection-principles.md)；要本地实测口径再读[校准报告](references/calibration-report.md)；需要追溯具体研究再读[历史研究记录](references/research-basis.md)或[来源索引](references/source-evidence.md)，不阻塞一般创作。
 
