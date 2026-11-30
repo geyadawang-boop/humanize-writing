@@ -9,7 +9,7 @@
 
 同一规则集分别评改前、改后两稿，输出一份对比报告：
     一、指标前后对比（分数、加权命中合计、条目数、字数、句数、段数、平均句长）
-    二、改前命中分级清单（加权项 / 零权重观察，逐条标注改后是否仍命中）
+    二、改前命中分级清单（加权项 / 零权重观察，逐条标注改后规则家族线索与证据配对边界）
     三、逐段对照（删除用删除线，新增用粗体或 <ins>）
     四、语义候选与人工判读（可选 --semantic 合并判读 JSON）
     五、受保护内容核对（frontmatter/代码/链接/标题/表格/ID 的机械比对）
@@ -130,17 +130,31 @@ def metric_change(delta, digits, judgement):
     return ('+' if delta > 0 else '') + _num(delta, digits) + ('（%s）' % judgement if judgement else '')
 
 
+def _word_rule_key(message):
+    match = re.match(r"^(\[(?:AI 词|英文 AI 词)\]) '(.+?)' × [0-9]+", message)
+    if not match:
+        return None
+    tag, word = match.groups()
+    return tag, word.casefold() if tag == '[英文 AI 词]' else word
+
+
 def after_state(before_item, after, can_compare=True):
-    """同一标签在改后稿里的状态：已消失 / 仍命中（权重变化）。"""
+    """A rule label identifies a family, never a particular source occurrence."""
     if not can_compare:
         return '不可比较，未检出不代表已解决'
-    tag, weight = before_item
-    hit = next((w for w, m in after["issues"] if tag_of(m) == tag), None)
-    if hit is None:
-        return "已消失"
-    if hit != weight:
-        return "仍命中（权重 %s → %s）" % (weight, hit)
-    return "仍命中"
+    _, message = before_item
+    family = [(w, m) for w, m in after['issues'] if tag_of(m) == tag_of(message)]
+    word_key = _word_rule_key(message)
+    if word_key:
+        if any(_word_rule_key(m) == word_key for _, m in family):
+            return '原词项「%s」仍触发该重复词规则；仅词项对应，不证明原位置相同' % word_key[1]
+        return ('原词项「%s」未再触发该重复词规则；同类还有 %d 条线索，'
+                '不表示字面从全文消失或问题已解决' % (word_key[1], len(family)))
+    if not family:
+        return '该规则家族未再检出；具体问题仍需核对'
+    if any(m == message for _, m in family):
+        return '相同规则说明仍出现；未配对原文证据，需核对具体位置'
+    return '同标签规则家族仍有 %d 条线索；无法确认这条具体命中' % len(family)
 
 
 def paragraphs_of(text):
@@ -228,12 +242,41 @@ def load_semantic(path):
     return out
 
 
-def _verdict_for(message, semantic):
-    """判读按 candidate 与候选行做双向子串匹配；命不中就留空，不猜。"""
-    for item in semantic or ():
-        if item["candidate"] and (item["candidate"] in message or message.startswith(item["candidate"])):
-            return item
-    return None
+def _candidate_rows(candidates):
+    return [m for m in candidates if not m.startswith('[语义候选] 以上候选')]
+
+
+def _candidate_targets(candidate, candidates):
+    value = candidate.strip()
+    if not value or value in ('[语义候选]', '语义候选'):
+        return []
+    exact = [m for m in _candidate_rows(candidates) if m.strip() == value]
+    return exact or [m for m in _candidate_rows(candidates) if value in m]
+
+
+def _verdict_for(message, semantic, candidates=None):
+    """Exact full rows win; historical names/fragments must uniquely resolve.
+
+    Generic labels, many-to-many matches, duplicates and disclaimers stay unpaired.
+    """
+    candidates = [message] if candidates is None else candidates
+    if message not in _candidate_rows(candidates) or candidates.count(message) != 1:
+        return None
+    exact = [item for item in semantic or () if item['candidate'].strip() == message.strip()]
+    if exact:
+        return exact[0] if len(exact) == 1 else None
+    matches = [item for item in semantic or () if _candidate_targets(item['candidate'], candidates) == [message]]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _unpaired_reason(message, semantic, candidates):
+    if message.startswith('[语义候选] 以上候选'):
+        return '说明行不挂靠判读'
+    if candidates.count(message) != 1:
+        return '候选行重复，无法唯一定位'
+    if sum(item['candidate'].strip() == message.strip() for item in semantic or ()) > 1:
+        return '同一完整候选有多条判读'
+    return '未提供该项的唯一判读，或短名称/片段过宽、重复；请核对上表'
 
 
 def _md_cell(text):
@@ -289,7 +332,7 @@ def build_md(before_text, after_text, before, after, name0, name1, semantic, tit
     parts.append("")
     if before["weighted"]:
         for w, m in sorted(before["weighted"], key=lambda x: -x[0]):
-            parts.append("- **%d** %s（改后：%s）" % (w, m, after_state((tag_of(m), w), after, comparable(before, after))))
+            parts.append("- **%d** %s（改后：%s）" % (w, m, after_state((w, m), after, comparable(before, after))))
     else:
         parts.append("- " + ("无加权命中。" if comparable(before, after) else "当前范围不可比较；未检出不表示无问题。"))
     parts.append("")
@@ -335,10 +378,12 @@ def build_md(before_text, after_text, before, after, name0, name1, semantic, tit
         parts.append("")
     if candidates:
         parts.append("改后稿的语义候选（需要逐条答是/否；候选存在不等于有问题）：")
+        parts.append("判读优先按完整候选行匹配；短名称/片段仅在双方唯一对应时挂靠，通用标签或重复/歧义条目不自动配对，原始判读保留在上表。")
         parts.append("")
         for m in candidates:
-            hit = _verdict_for(m, semantic)
-            mark = (" → 判读：%s" % hit["verdict"]) if hit else ""
+            hit = _verdict_for(m, semantic, candidates)
+            mark = (" → 判读：%s" % hit["verdict"]) if hit else (
+                " → 未挂靠：" + _unpaired_reason(m, semantic, candidates) if semantic else "")
             parts.append("- %s%s" % (m, mark))
     else:
         parts.append("改后稿没有语义候选行；语义候选只在命中时输出（ai_smell_lint.py --candidates）。")
@@ -410,7 +455,7 @@ def build_html(before_text, after_text, before, after, name0, name1, semantic, t
     if before["weighted"]:
         for w, m in sorted(before["weighted"], key=lambda x: -x[0]):
             out.append("<li><strong>%d</strong> %s（改后：%s）</li>"
-                       % (w, e(m), e(after_state((tag_of(m), w), after, comparable(before, after)))))
+                       % (w, e(m), e(after_state((w, m), after, comparable(before, after)))))
     else:
         out.append("<li>%s</li>" % ("无加权命中。" if comparable(before, after) else "当前范围不可比较；未检出不表示无问题。"))
     out.append("</ul><h3>零权重观察（只标位置，不作改写依据）</h3><ul>")
@@ -447,10 +492,12 @@ def build_html(before_text, after_text, before, after, name0, name1, semantic, t
                        % (e(item["candidate"]), e(item["verdict"]), e(item["note"])))
         out.append("</table>")
     if candidates:
-        out.append("<p>改后稿的语义候选（需要逐条答是/否；候选存在不等于有问题）：</p><ul>")
+        out.append("<p>改后稿的语义候选（需要逐条答是/否；候选存在不等于有问题）：</p>"
+                   "<p>判读优先按完整候选行匹配；短名称/片段仅在双方唯一对应时挂靠，通用标签或重复/歧义条目不自动配对，原始判读保留在上表。</p><ul>")
         for m in candidates:
-            hit = _verdict_for(m, semantic)
-            mark = (" → 判读：%s" % e(hit["verdict"])) if hit else ""
+            hit = _verdict_for(m, semantic, candidates)
+            mark = (" → 判读：%s" % e(hit["verdict"])) if hit else (
+                " → 未挂靠：" + e(_unpaired_reason(m, semantic, candidates)) if semantic else "")
             out.append("<li>%s%s</li>" % (e(m), mark))
         out.append("</ul>")
     else:

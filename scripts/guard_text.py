@@ -36,7 +36,6 @@ LINK_RE = re.compile(r"\]\(([^)\n]*)\)")
 REF_LINK_RE = re.compile(r"^[ \t]{0,3}\[[^\]\n]+\]:[ \t]*(\S+)", re.M)
 HTML_URL_RE = re.compile(r"\b(?:href|src)\s*=\s*[\"']([^\"']+)[\"']", re.I)
 ID_RE = re.compile(r"<[^>\n]*\bid\s*=\s*[\"']([^\"']+)[\"'][^>\n]*>", re.I)
-TABLE_LINE_RE = re.compile(r"^[ \t]*\|.*\|[ \t]*$")
 ORDERED_RE = re.compile(r"^[ \t]*(\d+)[.)][ \t]+(.+?)[ \t]*$")
 
 
@@ -99,28 +98,75 @@ def _yaml_keys(raw):
     return keys
 
 
-def _table_cells(line):
-    s = line.strip()
-    if s.startswith("|"):
-        s = s[1:]
-    if s.endswith("|"):
-        s = s[:-1]
-    return [c.strip() for c in re.split(r"(?<!\\)\|", s)]
+def _table_cells(line, syntax=None):
+    """Split unescaped structural pipes, then recover original cell text.
+
+    The syntax mask hides inline-code pipes; escaped pipes remain cell content.
+    Both strings have identical positions. Optional edge pipes are not cells.
+    """
+    syntax = line if syntax is None else syntax
+    pipes, slashes = [], 0
+    for index, char in enumerate(syntax):
+        if char == '|' and slashes % 2 == 0:
+            pipes.append(index)
+        slashes = slashes + 1 if char == '\\' else 0
+    cuts = [-1] + pipes + [len(line)]
+    cells = [line[left + 1:right].strip() for left, right in zip(cuts, cuts[1:])]
+    if pipes and not line[:pipes[0]].strip():
+        cells.pop(0)
+    if pipes and not line[pipes[-1] + 1:].strip():
+        cells.pop()
+    return cells
 
 
-def _tables(masked):
-    lines = masked.split("\n")
+def _table_block_boundary(line):
+    return bool(re.match(r'^[ \t]{0,3}(?:#{1,6}(?:\s|$)|>|[-+*]\s|[0-9]+[.)]\s|<)', line)
+                or re.fullmatch(r'[ \t]{0,3}(?:\*[ \t]*){3,}|[ \t]{0,3}(?:_[ \t]*){3,}|[ \t]{0,3}(?:-[ \t]*){3,}', line))
+
+
+def _tables(source, syntax=None):
+    # A header + delimiter row, not merely a line containing pipes, starts a
+    # table. Recover inline code from source after using syntax for boundaries.
+    lines = source.split('\n')
+    masks = (source if syntax is None else syntax).split('\n')
     out, i = [], 0
-    while i < len(lines):
-        if not TABLE_LINE_RE.match(lines[i]):
+    while i + 1 < len(lines):
+        # Ordinary raw HTML blocks do not enable Markdown tables until the block
+        # ends. Most block tags end at a blank line; raw-text tags/comments have
+        # explicit terminators. This is a conservative subset, not a DOM parser.
+        html = re.match(r'^[ \t]{0,3}<(script|pre|style|textarea)(?:\s|>)', lines[i], re.I)
+        if html or re.match(r'^[ \t]{0,3}<!--', lines[i]):
+            end = ('</' + html.group(1) + '>') if html else '-->'
+            while i < len(lines):
+                done = end.lower() in lines[i].lower()
+                i += 1
+                if done: break
+            continue
+        if re.match(r'^[ \t]{0,3}</?(?:div|table|section|article|details|summary|p|ul|ol|li|blockquote|figure|header|footer|nav|main|aside|h[1-6])(?:\s|/?>)', lines[i], re.I):
+            while i < len(lines) and lines[i].strip(): i += 1
+            continue
+        header = _table_cells(lines[i], masks[i])
+        delimiter = _table_cells(lines[i + 1], masks[i + 1])
+        if (not lines[i].strip() or _table_block_boundary(masks[i]) or re.match(r'^(?: {4}| {0,3}\t)', lines[i])
+                or re.match(r'^(?: {4}| {0,3}\t)', lines[i + 1])
+                or not ('|' in masks[i] or '|' in masks[i + 1])
+                or not header or len(header) != len(delimiter)
+                or not all(re.fullmatch(r':?-+:?', cell) for cell in delimiter)):
             i += 1
             continue
-        start = i
-        rows = []
-        while i < len(lines) and TABLE_LINE_RE.match(lines[i]):
-            rows.append(_table_cells(lines[i]))
+        start, width = i, len(header)
+        canonical_delimiter = [(':' if cell.startswith(':') else '') + '---'
+                               + (':' if cell.endswith(':') else '') for cell in delimiter]
+        rows = [header, canonical_delimiter]
+        i += 2
+        while i < len(lines) and lines[i].strip():
+            if _table_block_boundary(masks[i]):
+                break
+            cells = _table_cells(lines[i], masks[i])
+            # GFM fills missing body cells and ignores cells past header width.
+            rows.append((cells + [''] * width)[:width])
             i += 1
-        out.append({"line": start + 1, "rows": rows})
+        out.append({'line': start + 1, 'rows': rows})
     return out
 
 
@@ -173,6 +219,7 @@ def _extract(text):
         spans.append((m.start(), m.end()))
     masked = _blank_spans(text, spans)
 
+    table_source = masked
     inline_code, inline_spans = [], []
     for m in INLINE_RE.finditer(masked):
         inline_code.append({"value": m.group(2), "line": _line_of(masked, m.start())})
@@ -209,7 +256,7 @@ def _extract(text):
         "headings": headings,
         "link_targets": link_targets,
         "link_bindings": link_bindings,
-        "tables": _tables(masked),
+        "tables": _tables(table_source, masked),
         "ordered_lists": _ordered_lists(masked),
         "explicit_ids": [
             {"value": m.group(1), "line": _line_of(masked, m.start())}
@@ -352,10 +399,42 @@ def _compare_headings(before, after):
 
 
 def _compare_tables(before, after):
-    hard, soft, added = [], [], []
-    payload = []
-    for index in range(min(len(before), len(after))):
-        old, new = before[index], after[index]
+    hard, soft, added, payload = [], [], [], []
+    remaining_old, remaining_new = set(range(len(before))), set(range(len(after)))
+    pairs = []
+    # Match unchanged tables first, then unique surviving headers. Insertion or
+    # reordering must not shift every following table onto a different partner.
+    for exact, key in ((True, lambda table: tuple(tuple(row) for row in table['rows'])),
+                       (False, lambda table: tuple(table['rows'][0]))):
+        old_keys, new_keys = {}, {}
+        for i in sorted(remaining_old): old_keys.setdefault(key(before[i]), []).append(i)
+        for i in sorted(remaining_new): new_keys.setdefault(key(after[i]), []).append(i)
+        for value in old_keys.keys() & new_keys.keys():
+            old_ids, new_ids = old_keys[value], new_keys[value]
+            if exact or len(old_ids) == len(new_ids) == 1:
+                for old_id, new_id in zip(old_ids, new_ids):
+                    pairs.append((old_id, new_id))
+                    remaining_old.remove(old_id)
+                    remaining_new.remove(new_id)
+    if len(remaining_old) == len(remaining_new) == 1:
+        pairs.append((remaining_old.pop(), remaining_new.pop()))
+    elif remaining_old and remaining_new:
+        old_shapes = Counter((len(before[i]['rows']), len(before[i]['rows'][0])) for i in remaining_old)
+        new_shapes = Counter((len(after[i]['rows']), len(after[i]['rows'][0])) for i in remaining_new)
+        if old_shapes == new_shapes:
+            soft.append({'kind': 'table_cells',
+                         'detail': '存在重复表头或多表改名，无法可靠配对；剩余表数量及行列形状一致，单元格需人工核对',
+                         'line_before': before[min(remaining_old)]['line']})
+            payload.append({'status': 'ambiguous_same_shape', 'tables_before': len(remaining_old),
+                            'tables_after': len(remaining_new), 'reason': '无法唯一配对，但未见数量或形状损失'})
+            remaining_old.clear()
+            remaining_new.clear()
+        else:
+            hard.append({'kind': 'table', 'detail': '存在表头重复或多表改名，无法可靠配对且行列形状或数量不同；需人工核对结构',
+                         'line_before': before[min(remaining_old)]['line']})
+    for old_index, new_index in sorted(pairs):
+        index = old_index
+        old, new = before[old_index], after[new_index]
         old_cols = len(old["rows"][0]) if old["rows"] else 0
         new_cols = len(new["rows"][0]) if new["rows"] else 0
         status = "ok"
@@ -384,11 +463,13 @@ def _compare_tables(before, after):
                     index + 1, len(new["rows"]) - len(old["rows"])),
                 "line_after": new["line"],
             })
-        elif old["rows"] != new["rows"] and status == "ok":
-            status = "cells_changed"
+        lost_rows = Counter(tuple(row) for row in old['rows']) - Counter(tuple(row) for row in new['rows'])
+        if lost_rows and len(old['rows']) <= len(new['rows']):
+            if status == 'ok':
+                status = 'cells_changed'
             soft.append({
                 "kind": "table_cells",
-                "detail": "第 %d 个表格单元格文本变化（行数未变）" % (index + 1),
+                "detail": "第 %d 个表格有旧行未原样保留（可能改单元格或替换行；需逐项核对）" % (index + 1),
                 "line_before": old["line"],
                 "line_after": new["line"],
             })
@@ -400,17 +481,17 @@ def _compare_tables(before, after):
             "columns_after": new_cols,
             "status": status,
         })
-    if len(before) > len(after):
+    if remaining_old:
         hard.append({
             "kind": "table",
-            "detail": "表格数量减少：%d → %d" % (len(before), len(after)),
-            "line_before": before[len(after)]["line"],
+            "detail": "有 %d 个旧表未找到对应表（原 %d，改后 %d）" % (len(remaining_old), len(before), len(after)),
+            "line_before": before[min(remaining_old)]["line"],
         })
-    elif len(before) < len(after):
+    if remaining_new:
         added.append({
             "kind": "table",
-            "detail": "新增 %d 个表格" % (len(after) - len(before)),
-            "line_after": after[len(before)]["line"],
+            "detail": "新增或无法配对 %d 个表格" % len(remaining_new),
+            "line_after": after[min(remaining_new)]["line"],
         })
     return hard, soft, added, payload
 
