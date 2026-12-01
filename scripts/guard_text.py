@@ -18,6 +18,7 @@ import argparse
 import json
 import re
 import sys
+from bisect import bisect_left
 from collections import Counter
 from pathlib import Path
 
@@ -66,7 +67,9 @@ def _link_target(raw):
     return raw.strip()
 
 
-def _link_bindings(masked, original):
+def _link_bindings(masked, original, line_at=None):
+    if line_at is None:
+        line_at = lambda pos: _line_of(masked, pos)
     definitions, definition_starts = {}, set()
     for m in re.finditer(r'^[ \t]{0,3}\[([^\]\n]+)\]:[ \t]*(\S+)', masked, re.M):
         definitions.setdefault(_normalize_space(original[m.start(1):m.end(1)]).casefold(), _link_target(m.group(2)))
@@ -83,7 +86,7 @@ def _link_bindings(masked, original):
             ref = _normalize_space(original[m.start(3):m.end(3)] if m.group(3) else label).casefold()
             target = definitions.get(ref)
         if target:
-            bindings.append({'label': label, 'value': target, 'line': _line_of(masked, m.start()),
+            bindings.append({'label': label, 'value': target, 'line': line_at(m.start()),
                              'reference': m.group(2) is None})
     return bindings
 
@@ -145,6 +148,9 @@ def _tables(source, syntax=None):
         if re.match(r'^[ \t]{0,3}</?(?:div|table|section|article|details|summary|p|ul|ol|li|blockquote|figure|header|footer|nav|main|aside|h[1-6])(?:\s|/?>)', lines[i], re.I):
             while i < len(lines) and lines[i].strip(): i += 1
             continue
+        if '|' not in masks[i] and '|' not in masks[i + 1]:
+            i += 1
+            continue
         header = _table_cells(lines[i], masks[i])
         delimiter = _table_cells(lines[i + 1], masks[i + 1])
         if (not lines[i].strip() or _table_block_boundary(masks[i]) or re.match(r'^(?: {4}| {0,3}\t)', lines[i])
@@ -194,6 +200,10 @@ def _ordered_lists(masked):
 
 
 def _extract(text):
+    # Every mask preserves newlines and positions. Index once instead of scanning
+    # the full prefix again for every heading/link/code/ID in structured long docs.
+    newlines = [i for i, char in enumerate(text) if char == '\n']
+    line_at = lambda pos: bisect_left(newlines, pos) + 1
     frontmatter = {"status": "absent", "raw": None, "keys": {}, "line": 1}
     spans = []
     match = FRONTMATTER_RE.match(text)
@@ -214,7 +224,7 @@ def _extract(text):
         code_blocks.append({
             "value": (m.group("info").strip(), m.group("body").rstrip("\n")),
             "info": m.group("info").strip(),
-            "line": _line_of(text, m.start()),
+            "line": line_at(m.start()),
         })
         spans.append((m.start(), m.end()))
     masked = _blank_spans(text, spans)
@@ -222,7 +232,7 @@ def _extract(text):
     table_source = masked
     inline_code, inline_spans = [], []
     for m in INLINE_RE.finditer(masked):
-        inline_code.append({"value": m.group(2), "line": _line_of(masked, m.start())})
+        inline_code.append({"value": m.group(2), "line": line_at(m.start())})
         inline_spans.append((m.start(), m.end()))
     masked = _blank_spans(masked, inline_spans)
 
@@ -231,10 +241,10 @@ def _extract(text):
         headings.append({
             "level": len(m.group(1)),
             "text": _normalize_space(m.group(2)),
-            "line": _line_of(masked, m.start()),
+            "line": line_at(m.start()),
         })
 
-    link_bindings = _link_bindings(masked, text)
+    link_bindings = _link_bindings(masked, text, line_at)
     # Keep inline targets (including empty-alt images) and standalone reference
     # definitions protected. Resolved uses are checked separately, without
     # counting a definition twice or rejecting equivalent inline/ref rewrites.
@@ -243,11 +253,11 @@ def _extract(text):
         for m in pattern.finditer(masked):
             target = _link_target(m.group(1))
             if target:
-                link_targets.append({'value': target, 'line': _line_of(masked, m.start())})
+                link_targets.append({'value': target, 'line': line_at(m.start())})
     for m in HTML_URL_RE.finditer(masked):
         target = _link_target(m.group(1))
         if target:
-            link_targets.append({"value": target, "line": _line_of(masked, m.start())})
+            link_targets.append({"value": target, "line": line_at(m.start())})
 
     return {
         "frontmatter": frontmatter,
@@ -259,7 +269,7 @@ def _extract(text):
         "tables": _tables(table_source, masked),
         "ordered_lists": _ordered_lists(masked),
         "explicit_ids": [
-            {"value": m.group(1), "line": _line_of(masked, m.start())}
+            {"value": m.group(1), "line": line_at(m.start())}
             for m in ID_RE.finditer(masked)
         ],
     }

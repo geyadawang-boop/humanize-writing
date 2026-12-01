@@ -23,6 +23,11 @@ import difflib
 import html
 import json
 import re
+import os
+import stat
+import uuid
+import shutil
+from collections import Counter
 from pathlib import Path
 import sys
 
@@ -183,6 +188,17 @@ def inline_diff(old, new, mode):
     return "".join(out)
 
 
+def _quick_ratio(left, right):
+    """Exactly SequenceMatcher.quick_ratio's multiset upper bound, without
+    constructing position indexes that only full character diff needs.
+    """
+    total = len(left) + len(right)
+    if not total:
+        return 1.0
+    common = sum((Counter(left) & Counter(right)).values())
+    return 2.0 * common / total
+
+
 def diff_blocks(before_text, after_text):
     """段落级 opcodes；改写段配对做字符级对照。返回 [(kind, payload)]。"""
     a, b = paragraphs_of(before_text), paragraphs_of(after_text)
@@ -203,7 +219,7 @@ def diff_blocks(before_text, after_text):
                 if old and new:
                     # 相似度过低说明两段本来就不是同一段，硬做字符对照会把整段涂花；
                     # 这种情况退回「删一段 + 增一段」。
-                    ratio = difflib.SequenceMatcher(None, old, new).quick_ratio()
+                    ratio = _quick_ratio(old, new)
                     if ratio >= 0.5:
                         blocks.append(("mod", (old, new)))
                     else:
@@ -216,8 +232,9 @@ def diff_blocks(before_text, after_text):
     return blocks
 
 
-def change_summary(before_text, after_text):
-    blocks = diff_blocks(before_text, after_text)
+def change_summary(before_text, after_text, blocks=None):
+    if blocks is None:
+        blocks = diff_blocks(before_text, after_text)
     return {
         "modified": sum(1 for k, _ in blocks if k == "mod"),
         "added": sum(1 for k, _ in blocks if k == "add"),
@@ -285,7 +302,7 @@ def _md_cell(text):
 
 def protected_result(before_text, after_text):
     """相似度低时仍做比对，只标注“可能无关”，避免大量删改恰好绕过检查。"""
-    ratio = difflib.SequenceMatcher(None, before_text, after_text).quick_ratio()
+    ratio = _quick_ratio(before_text, after_text)
     result = guard.compare(before_text, after_text)
     result["ratio"] = ratio
     result["possibly_unrelated"] = ratio < 0.3
@@ -345,14 +362,14 @@ def build_md(before_text, after_text, before, after, name0, name1, semantic, tit
         parts.append("- 无观察行。")
     parts.append("")
 
-    summary = change_summary(before_text, after_text)
+    blocks = diff_blocks(before_text, after_text)
+    summary = change_summary(before_text, after_text, blocks=blocks)
     parts.append("## 三、逐段对照")
     parts.append("")
     parts.append("~~删除线~~ 为改前文字，**粗体** 为改后文字；未改动段落已省略。"
                  "改写 %d 段、新增 %d 段、删除 %d 段。"
                  % (summary["modified"], summary["added"], summary["deleted"]))
     parts.append("")
-    blocks = diff_blocks(before_text, after_text)
     if not blocks:
         parts.append("两稿逐段一致（可能只改了标点或空行）。")
     for kind, payload in blocks:
@@ -466,12 +483,12 @@ def build_html(before_text, after_text, before, after, name0, name1, semantic, t
         out.append("<li>无观察行。</li>")
     out.append("</ul>")
 
-    summary = change_summary(before_text, after_text)
+    blocks = diff_blocks(before_text, after_text)
+    summary = change_summary(before_text, after_text, blocks=blocks)
     out.append("<h2>三、逐段对照</h2>")
     out.append('<p class="small"><del>红底删除</del> 为改前文字，<ins>绿底</ins> 为改后文字；'
                "未改动段落已省略。改写 %d 段、新增 %d 段、删除 %d 段。</p>"
                % (summary["modified"], summary["added"], summary["deleted"]))
-    blocks = diff_blocks(before_text, after_text)
     if not blocks:
         out.append("<p>两稿逐段一致（可能只改了标点或空行）。</p>")
     for kind, payload in blocks:
@@ -534,6 +551,144 @@ def read(path):
     return lint.read_text(str(path))
 
 
+def _output_target(out, inputs):
+    """Resolve links using native path semantics; existing input hardlinks also
+    count as the same file. Metadata failures must not silently allow writing.
+    """
+    target = Path(out).resolve()
+    try:
+        info = target.stat()
+    except FileNotFoundError:
+        info = None
+    for value in inputs:
+        source = Path(value).resolve()
+        source_info = source.stat()
+        if target == source or (info is not None and os.path.samestat(info, source_info)):
+            raise ValueError('报告输出不能覆盖输入稿件或语义判读文件（含路径别名和硬链接）：%s' % out)
+    if info is not None:
+        if not stat.S_ISREG(info.st_mode):
+            raise OSError('报告输出必须是普通文件：%s' % out)
+        if not info.st_mode & (stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH):
+            raise PermissionError('报告输出文件为只读：%s' % out)
+        # Unlike rename, this respects actual write access/ACLs of an existing
+        # file. Opening without O_TRUNC does not change its content.
+        fd = os.open(str(target), os.O_WRONLY)
+        os.close(fd)
+    identity = ((info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_mode)
+                if info is not None else None)
+    return target, info, identity
+
+
+def _copy_windows_dacl(source, target):
+    """Apply an existing report's DACL before any manuscript text is staged."""
+    import ctypes
+    from ctypes import wintypes as W
+    adv = ctypes.WinDLL('advapi32', use_last_error=True)
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    ptr = ctypes.c_void_p
+    adv.GetNamedSecurityInfoW.argtypes = [W.LPCWSTR, W.DWORD, W.DWORD,
+        ctypes.POINTER(ptr), ctypes.POINTER(ptr), ctypes.POINTER(ptr), ctypes.POINTER(ptr), ctypes.POINTER(ptr)]
+    adv.GetNamedSecurityInfoW.restype = W.DWORD
+    adv.SetNamedSecurityInfoW.argtypes = [W.LPCWSTR, W.DWORD, W.DWORD, ptr, ptr, ptr, ptr]
+    adv.SetNamedSecurityInfoW.restype = W.DWORD
+    adv.GetSecurityDescriptorControl.argtypes = [ptr, ctypes.POINTER(W.WORD), ctypes.POINTER(W.DWORD)]
+    adv.GetSecurityDescriptorControl.restype = W.BOOL
+    kernel.LocalFree.argtypes = [ptr]
+    kernel.LocalFree.restype = ptr
+    descriptor, dacl = ptr(), ptr()
+    code = adv.GetNamedSecurityInfoW(str(source), 1, 4, None, None, ctypes.byref(dacl), None, ctypes.byref(descriptor))
+    if code:
+        raise ctypes.WinError(code)
+    try:
+        control, revision = W.WORD(), W.DWORD()
+        if not adv.GetSecurityDescriptorControl(descriptor, ctypes.byref(control), ctypes.byref(revision)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        protection = 0x80000000 if control.value & 0x1000 else 0x20000000
+        code = adv.SetNamedSecurityInfoW(str(target), 1, 4 | protection, None, None, dacl, None)
+        if code:
+            raise ctypes.WinError(code)
+    finally:
+        kernel.LocalFree(descriptor)
+
+
+def _replace_report(temp, target, existing):
+    if os.name != 'nt' or not existing:
+        os.replace(str(temp), str(target))
+        return
+    # ReplaceFileW preserves the existing Windows DACL and supported metadata.
+    # Do not use REPLACEFILE_IGNORE_MERGE_ERRORS/IGNORE_ACL_ERRORS. A same-directory
+    # backup also keeps the old bytes recoverable if the native operation fails.
+    import ctypes
+    from ctypes import wintypes
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    replace = kernel.ReplaceFileW
+    replace.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.LPCWSTR,
+                        wintypes.DWORD, wintypes.LPVOID, wintypes.LPVOID]
+    replace.restype = wintypes.BOOL
+    backup = target.parent / ('.humanize-report-backup-' + uuid.uuid4().hex + '.tmp')
+    if backup.exists():
+        raise FileExistsError('报告备份名称已存在，未替换')
+    if not replace(str(target), str(temp), str(backup), 0, None, None):
+        error = ctypes.WinError(ctypes.get_last_error())
+        if backup.exists():
+            try:
+                os.replace(str(backup), str(target))
+            except OSError as restore_error:
+                raise OSError('旧报告保存在 %s；自动恢复失败：%s；原错误：%s'
+                              % (backup, restore_error, error)) from error
+        raise error
+    try:
+        backup.unlink()
+    except OSError as exc:
+        print('报告已写入，但旧报告备份未清理 %s：%s' % (backup, exc), file=sys.stderr)
+
+
+def write_report(out, page, inputs, prepared=None):
+    """Stage alongside the resolved report, then replace only after a complete
+    write. A symlink stays a symlink; independent hardlink aliases keep old bytes.
+    """
+    target, info, identity = prepared if prepared is not None else _output_target(out, inputs)
+    temp = None
+    try:
+        current, _, current_identity = _output_target(out, inputs)
+        if current != target or current_identity != identity:
+            raise OSError('输出路径或已有报告在生成期间发生变化；未替换，请核对后重试')
+        # Exclusive creation with 0666 respects the process umask for new reports,
+        # unlike NamedTemporaryFile's fixed owner-only mode. Own only a file whose
+        # creation succeeded; never clean up a preexisting name on collision.
+        candidate = target.parent / ('.humanize-report-' + uuid.uuid4().hex + '.tmp')
+        mode = 0o600 if info is not None and os.name != 'nt' else 0o666
+        fd = os.open(str(candidate), os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
+        temp = candidate
+        try:
+            stream = os.fdopen(fd, 'w', encoding='utf-8')
+        except BaseException:
+            os.close(fd)
+            raise
+        with stream:
+            if info is not None:
+                if os.name == 'nt':
+                    _copy_windows_dacl(target, temp)
+                else:
+                    shutil.copystat(str(target), str(temp))
+            stream.write(page)
+            stream.flush()
+            os.fsync(stream.fileno())
+        current, _, current_identity = _output_target(out, inputs)
+        if current != target or current_identity != identity:
+            raise OSError('输出路径或已有报告在生成期间发生变化；未替换，请核对后重试')
+        _replace_report(temp, target, info is not None)
+        temp = None
+    finally:
+        if temp is not None:
+            try:
+                temp.unlink()
+            except FileNotFoundError:
+                pass
+            except OSError as exc:
+                print('无法清理报告暂存文件 %s：%s' % (temp, exc), file=sys.stderr)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="改前/改后对比报告")
     ap.add_argument("before", help="改前文本")
@@ -541,7 +696,7 @@ def main(argv=None):
     ap.add_argument("--genre", default="general", help="文体：%s" % "/".join(lint.GENRES))
     ap.add_argument("--language", default="auto", help="auto/zh/en/mixed")
     ap.add_argument("--format", choices=("md", "html"), default="md")
-    ap.add_argument("--out", help="输出路径；默认 %s.md/.html" % DEFAULT_OUT)
+    ap.add_argument("--out", help="输出路径；不可覆盖任一输入（含别名）；默认 %s.md/.html" % DEFAULT_OUT)
     ap.add_argument("--semantic", help="人工判读 JSON：{\"judgments\": [{\"candidate\":…}]}")
     ap.add_argument("--title", default="改前改后对比报告")
     args = ap.parse_args(argv)
@@ -564,6 +719,14 @@ def main(argv=None):
         print("无法读取语义判读 JSON: %s" % exc, file=sys.stderr)
         return 2
 
+    out = args.out or ("%s.%s" % (DEFAULT_OUT, args.format))
+    inputs = [args.before, args.after] + ([args.semantic] if args.semantic else [])
+    try:
+        prepared = _output_target(out, inputs)
+    except (OSError, ValueError, RuntimeError) as exc:
+        print('无法准备报告输出：%s' % exc, file=sys.stderr)
+        return 2
+
     before = profile(before_text, args.genre, args.language)
     after = profile(after_text, args.genre, args.language)
     if args.format == "html":
@@ -572,8 +735,11 @@ def main(argv=None):
     else:
         page = build_md(before_text, after_text, before, after,
                         args.before, args.after, semantic, args.title)
-    out = args.out or ("%s.%s" % (DEFAULT_OUT, args.format))
-    Path(out).write_text(page, encoding="utf-8")
+    try:
+        write_report(out, page, inputs, prepared=prepared)
+    except (OSError, UnicodeError, ValueError, RuntimeError) as exc:
+        print('无法写入报告：%s' % exc, file=sys.stderr)
+        return 2
     print("报告 → %s\n%s" % (out, conclusion(before, after)))
     return 0
 
