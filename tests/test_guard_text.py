@@ -236,6 +236,21 @@ class GuardTextTests(unittest.TestCase):
                        '<pre>\n' + table + '</pre>\n'):
             self.assertEqual(GUARD._extract(source)['tables'], [], source)
 
+    def test_line_numbers_survive_shared_index_and_all_masks(self):
+        lines = ['---', 'title: Example', '---', '', '# Heading', 'Use `inline` here.', '',
+                 '```text', '[fake](fake.md)', '```', '', '[real](guide.md#old)', '',
+                 '<a id="target"></a>']
+        before = '\n'.join(lines) + '\n'
+        parsed = GUARD._extract(before)
+        self.assertEqual(parsed['headings'][0]['line'], 5)
+        self.assertEqual(parsed['inline_code'][0]['line'], 6)
+        self.assertEqual(parsed['code_blocks'][0]['line'], 8)
+        self.assertEqual(parsed['link_targets'][0]['line'], 12)
+        self.assertEqual(parsed['explicit_ids'][0]['line'], 14)
+        report = GUARD.compare(before, before.replace('guide.md#old', 'guide.md#new'))
+        lost = [item for item in report['hard'] if item['kind'] == 'link_target']
+        self.assertEqual(lost[0]['line_before'], 12)
+
     def test_ordered_list_item_lost_is_hard(self):
         result = GUARD.compare("1. 甲\n2. 乙\n3. 丙\n", "1. 甲\n2. 乙\n")
         self.assertIn("ordered_list", kinds(result))

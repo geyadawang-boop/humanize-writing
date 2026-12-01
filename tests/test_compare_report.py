@@ -4,6 +4,11 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
+import stat
+import difflib
+import subprocess
+from unittest import mock
 import tempfile
 import unittest
 from pathlib import Path
@@ -245,6 +250,248 @@ class CompareReportTests(unittest.TestCase):
         exact = {'candidate': a, 'verdict': '否', 'note': ''}
         self.assertEqual(REPORT._verdict_for(a, [short, exact], [a, b]), exact)
         self.assertIsNone(REPORT._verdict_for(a, [{'candidate': '[语义候选]', 'verdict': '是'}], [a]))
+
+    def test_output_rejects_all_input_paths_and_aliases(self):
+        semantic = self.base / 'semantic.json'
+        semantic.write_text('{"judgments": []}', encoding='utf-8')
+        sub = self.base / 'sub'
+        sub.mkdir()
+        outputs = [self.before, self.after, semantic, sub / '..' / 'before.md']
+        if os.name == 'nt':
+            outputs.append(Path(str(self.before).upper()))
+        initial = {p: p.read_bytes() for p in (self.before, self.after, semantic)}
+        for output in outputs:
+            for fmt in ('md', 'html'):
+                with self.subTest(output=output, fmt=fmt):
+                    code, stdout, error = run([str(self.before), str(self.after), '--format', fmt,
+                                              '--semantic', str(semantic), '--out', str(output)])
+                    self.assertEqual(code, 2)
+                    self.assertIn('不能覆盖输入', error)
+                    self.assertNotIn('报告 →', stdout)
+                    self.assertEqual({p: p.read_bytes() for p in initial}, initial)
+
+    def test_output_rejects_input_hardlinks_and_default_name_collision(self):
+        alias = self.base / 'hardlink.md'
+        os.link(self.before, alias)
+        original = self.before.read_bytes()
+        self.assertEqual(run([str(self.before), str(self.after), '--out', str(alias)])[0], 2)
+        self.assertEqual(self.before.read_bytes(), original)
+        default_input = self.base / (REPORT.DEFAULT_OUT + '.md')
+        default_input.write_bytes(original)
+        cwd = Path.cwd()
+        try:
+            os.chdir(self.base)
+            code, stdout, error = run([str(default_input), str(self.after)])
+        finally:
+            os.chdir(cwd)
+        self.assertEqual(code, 2)
+        self.assertIn('不能覆盖输入', error)
+        self.assertNotIn('报告 →', stdout)
+        self.assertEqual(default_input.read_bytes(), original)
+
+    def test_output_links_preserve_inputs_and_report_link_semantics(self):
+        alias = self.base / 'linked.md'
+        try:
+            alias.symlink_to(self.before)
+        except OSError as exc:
+            self.skipTest('当前环境不能创建文件符号链接：' + str(exc))
+        original = self.before.read_bytes()
+        self.assertEqual(run([str(self.before), str(self.after), '--out', str(alias)])[0], 2)
+        self.assertEqual(self.before.read_bytes(), original)
+        alias.unlink()
+        target = self.base / 'real-report.md'
+        target.write_text('old report', encoding='utf-8')
+        alias.symlink_to(target)
+        code, _, error = run([str(self.before), str(self.after), '--out', str(alias)])
+        self.assertEqual(code, 0, error)
+        self.assertTrue(alias.is_symlink())
+        self.assertIn('指标前后对比', target.read_text(encoding='utf-8'))
+        self.assertEqual(self.before.read_bytes(), original)
+        hard_alias = self.base / 'old-report-alias.md'
+        os.link(target, hard_alias)
+        old = hard_alias.read_bytes()
+        code, _, error = run([str(self.before), str(self.after), '--title', 'New report', '--out', str(target)])
+        self.assertEqual(code, 0, error)
+        self.assertEqual(hard_alias.read_bytes(), old)
+        self.assertNotEqual(target.read_bytes(), old)
+
+    def test_output_write_failures_preserve_existing_report_and_cleanup(self):
+        output = self.base / 'report.md'
+        for operation in ('fsync', 'replace'):
+            output.write_text('old report must survive', encoding='utf-8')
+            old = output.read_bytes()
+            patch = mock.patch.object(REPORT.os, 'fsync', side_effect=OSError('disk flush failed')) if operation == 'fsync' else mock.patch.object(REPORT, '_replace_report', side_effect=OSError('replace failed'))
+            with self.subTest(operation=operation), patch:
+                code, stdout, error = run([str(self.before), str(self.after), '--out', str(output)])
+            self.assertEqual(code, 2)
+            self.assertIn('无法写入报告', error)
+            self.assertNotIn('报告 →', stdout)
+            self.assertEqual(output.read_bytes(), old)
+            self.assertEqual(list(self.base.glob('.humanize-report-*.tmp')), [])
+        with mock.patch.object(REPORT, 'build_md', return_value='bad surrogate: ' + chr(0xD800)):
+            self.assertEqual(run([str(self.before), str(self.after), '--out', str(output)])[0], 2)
+        self.assertEqual(output.read_bytes(), old)
+        self.assertEqual(list(self.base.glob('.humanize-report-*.tmp')), [])
+
+    def test_output_directory_missing_parent_and_readonly_are_clear_errors(self):
+        for output in (self.base, self.base / 'missing' / 'report.md'):
+            code, stdout, error = run([str(self.before), str(self.after), '--out', str(output)])
+            self.assertEqual(code, 2)
+            self.assertNotIn('报告 →', stdout)
+            self.assertTrue(error)
+        output = self.base / 'readonly.md'
+        output.write_text('preserve me', encoding='utf-8')
+        old = output.read_bytes()
+        mode = output.stat().st_mode
+        output.chmod(stat.S_IREAD)
+        try:
+            code, stdout, error = run([str(self.before), str(self.after), '--out', str(output)])
+            self.assertEqual(code, 2)
+            self.assertNotIn('报告 →', stdout)
+            self.assertEqual(output.read_bytes(), old)
+        finally:
+            output.chmod(mode)
+
+    def test_render_time_concurrent_report_edit_is_not_overwritten(self):
+        output = self.base / 'report.md'
+        output.write_text('old report', encoding='utf-8')
+        def render(*args):
+            output.write_text('another process saved this report', encoding='utf-8')
+            return 'our generated report'
+        with mock.patch.object(REPORT, 'build_md', side_effect=render):
+            code, stdout, error = run([str(self.before), str(self.after), '--out', str(output)])
+        self.assertEqual(code, 2)
+        self.assertIn('发生变化', error)
+        self.assertNotIn('报告 →', stdout)
+        self.assertEqual(output.read_text(encoding='utf-8'), 'another process saved this report')
+        self.assertEqual(list(self.base.glob('.humanize-report-*.tmp')), [])
+
+    def test_new_report_mode_matches_normal_creation_and_existing_mode_survives(self):
+        control = self.base / 'control.txt'
+        control.write_text('control', encoding='utf-8')
+        output = self.base / 'report.md'
+        code, _, error = run([str(self.before), str(self.after), '--out', str(output)])
+        self.assertEqual(code, 0, error)
+        self.assertEqual(stat.S_IMODE(output.stat().st_mode), stat.S_IMODE(control.stat().st_mode))
+        output.chmod(0o740)
+        mode = stat.S_IMODE(output.stat().st_mode)
+        xattr = False
+        if hasattr(os, 'setxattr'):
+            try:
+                os.setxattr(str(output), b'user.humanize_test', b'retain metadata')
+                xattr = True
+            except OSError:
+                pass  # This filesystem may not support user extended attributes.
+        code, _, error = run([str(self.before), str(self.after), '--out', str(output)])
+        self.assertEqual(code, 0, error)
+        self.assertEqual(stat.S_IMODE(output.stat().st_mode), mode)
+        if xattr:
+            self.assertEqual(os.getxattr(str(output), b'user.humanize_test'), b'retain metadata')
+
+    def test_windows_directory_junction_output_alias(self):
+        if os.name != 'nt':
+            self.skipTest('Windows junction behavior')
+        actual = self.base / 'actual'
+        actual.mkdir()
+        alias = self.base / 'junction'
+        result = subprocess.run(['cmd', '/d', '/c', 'mklink', '/J', str(alias), str(actual)],
+                                capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        source = actual / 'before.md'
+        source.write_bytes(self.before.read_bytes())
+        original = source.read_bytes()
+        code, _, _ = run([str(source), str(self.after), '--out', str(alias / 'before.md')])
+        self.assertEqual(code, 2)
+        self.assertEqual(source.read_bytes(), original)
+        output = actual / 'report.md'
+        output.write_text('old report', encoding='utf-8')
+        code, _, error = run([str(source), str(self.after), '--out', str(alias / 'report.md')])
+        self.assertEqual(code, 0, error)
+        self.assertIn('指标前后对比', output.read_text(encoding='utf-8'))
+        self.assertTrue(os.path.samefile(alias, actual))
+
+    def test_windows_existing_private_dacl_is_preserved(self):
+        if os.name != 'nt':
+            self.skipTest('Windows DACL preservation')
+        import ctypes
+        from ctypes import wintypes as W
+        adv = ctypes.WinDLL('advapi32', use_last_error=True)
+        kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+        ptr = ctypes.c_void_p
+        adv.ConvertStringSecurityDescriptorToSecurityDescriptorW.argtypes = [W.LPCWSTR, W.DWORD, ctypes.POINTER(ptr), ctypes.POINTER(W.DWORD)]
+        adv.ConvertStringSecurityDescriptorToSecurityDescriptorW.restype = W.BOOL
+        adv.GetSecurityDescriptorDacl.argtypes = [ptr, ctypes.POINTER(W.BOOL), ctypes.POINTER(ptr), ctypes.POINTER(W.BOOL)]
+        adv.GetSecurityDescriptorDacl.restype = W.BOOL
+        adv.SetNamedSecurityInfoW.argtypes = [W.LPCWSTR, W.DWORD, W.DWORD, ptr, ptr, ptr, ptr]
+        adv.SetNamedSecurityInfoW.restype = W.DWORD
+        adv.GetNamedSecurityInfoW.argtypes = [W.LPCWSTR, W.DWORD, W.DWORD, ctypes.POINTER(ptr), ctypes.POINTER(ptr), ctypes.POINTER(ptr), ctypes.POINTER(ptr), ctypes.POINTER(ptr)]
+        adv.GetNamedSecurityInfoW.restype = W.DWORD
+        adv.ConvertSecurityDescriptorToStringSecurityDescriptorW.argtypes = [ptr, W.DWORD, W.DWORD, ctypes.POINTER(W.LPWSTR), ctypes.POINTER(W.DWORD)]
+        adv.ConvertSecurityDescriptorToStringSecurityDescriptorW.restype = W.BOOL
+        kernel.LocalFree.argtypes = [ptr]
+        kernel.LocalFree.restype = ptr
+        output = self.base / 'private-report.md'
+        output.write_text('old private report', encoding='utf-8')
+        def apply_dacl(sddl):
+            descriptor, dacl = ptr(), ptr()
+            present, defaulted = W.BOOL(), W.BOOL()
+            self.assertTrue(adv.ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, 1, ctypes.byref(descriptor), None))
+            try:
+                self.assertTrue(adv.GetSecurityDescriptorDacl(descriptor, ctypes.byref(present), ctypes.byref(dacl), ctypes.byref(defaulted)))
+                self.assertEqual(adv.SetNamedSecurityInfoW(str(output), 1, 4 | 0x80000000, None, None, dacl, None), 0)
+            finally:
+                kernel.LocalFree(descriptor)
+        apply_dacl('D:P(A;;FA;;;OW)')
+        def read_dacl(path=output):
+            descriptor = ptr()
+            self.assertEqual(adv.GetNamedSecurityInfoW(str(path), 1, 4, None, None, None, None, ctypes.byref(descriptor)), 0)
+            text = W.LPWSTR()
+            try:
+                self.assertTrue(adv.ConvertSecurityDescriptorToStringSecurityDescriptorW(descriptor, 1, 4, ctypes.byref(text), None))
+                return text.value
+            finally:
+                if text: kernel.LocalFree(ctypes.cast(text, ptr))
+                kernel.LocalFree(descriptor)
+        before = read_dacl()
+        self.assertIn('P', before)
+        original_copy = REPORT._copy_windows_dacl
+        staged = []
+        def copy_and_check(source, temp):
+            original_copy(source, temp)
+            self.assertEqual(temp.read_bytes(), b'')
+            self.assertEqual(read_dacl(temp), before)
+            staged.append(temp)
+        with mock.patch.object(REPORT, '_copy_windows_dacl', side_effect=copy_and_check):
+            code, _, error = run([str(self.before), str(self.after), '--out', str(output)])
+        self.assertEqual(code, 0, error)
+        self.assertTrue(staged)
+        self.assertEqual(read_dacl(), before)
+        self.assertIn('指标前后对比', output.read_text(encoding='utf-8'))
+        self.assertEqual(list(self.base.glob('.humanize-report-*.tmp')), [])
+        old = output.read_bytes()
+        apply_dacl('D:P(A;;FRWD;;;OW)')
+        try:
+            readonly_dacl = read_dacl()
+            code, stdout, error = run([str(self.before), str(self.after), '--out', str(output)])
+            self.assertEqual(code, 2)
+            self.assertNotIn('报告 →', stdout)
+            self.assertEqual(output.read_bytes(), old)
+            self.assertEqual(read_dacl(), readonly_dacl)
+        finally:
+            apply_dacl('D:P(A;;FA;;;OW)')
+
+    def test_ratio_upper_bound_and_single_diff_preserve_report_content(self):
+        samples = [('', ''), ('', 'a'), ('甲' * 300, '甲' * 150 + '乙' * 150),
+                   ('abc abc', 'cab cab'), ('汉字🙂\n' * 100, '文字🙂\n' * 100)]
+        for left, right in samples:
+            self.assertEqual(REPORT._quick_ratio(left, right), difflib.SequenceMatcher(None, left, right).quick_ratio())
+        p0, p1 = REPORT.profile(AI_TEXT, 'general', 'zh'), REPORT.profile(HUMAN_TEXT, 'general', 'zh')
+        for renderer in (REPORT.build_md, REPORT.build_html):
+            with mock.patch.object(REPORT, 'diff_blocks', wraps=REPORT.diff_blocks) as difference:
+                page = renderer(AI_TEXT, HUMAN_TEXT, p0, p1, 'a', 'b', None, 'title')
+                self.assertEqual(difference.call_count, 1)
+                self.assertIn('逐段对照', page)
+                self.assertIn('受保护内容核对', page)
 
     def test_bad_inputs_return_two(self):
         code, _, err = run([str(self.before), str(self.base / "missing.md")])

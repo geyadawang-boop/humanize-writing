@@ -4,7 +4,7 @@
 
 | 项目 | 说明 |
 |---|---|
-| 当前版本 | v0.60.12（程序与 lint 规则集 0.46） |
+| 当前版本 | v0.60.13（程序与 lint 规则集 0.46） |
 | 文档语言 | 简体中文 |
 | 运行依赖 | Python 3.8+，仅标准库，无需安装第三方包 |
 | 许可证 | [Apache-2.0](LICENSE) |
@@ -71,7 +71,7 @@ Claude Code（macOS/Linux）: ~/.claude/skills/humanize-writing
 
 Trae 或其他支持 `SKILL.md` 的环境放入各自的 skills 目录即可。技能以自身根目录定位脚本，不依赖当前工作目录。
 
-还可以先做本地打包再复制：`npm pack` 生成 `humanize-writing-0.60.12.tgz`，解包后顶层目录实际为 `package/`；把它重命名为 `humanize-writing` 再复制到 skills 目录，使最终路径是 `skills/humanize-writing/SKILL.md`（不是多嵌套一层 `package/`）。包内 `tests/corpus_cred/` 仅含 `SOURCES.md`、`MANIFEST.md` 两份来源资料，不含未许可样本。
+还可以先做本地打包再复制：`npm pack` 生成 `humanize-writing-0.60.13.tgz`，解包后顶层目录实际为 `package/`；把它重命名为 `humanize-writing` 再复制到 skills 目录，使最终路径是 `skills/humanize-writing/SKILL.md`（不是多嵌套一层 `package/`）。包内 `tests/corpus_cred/` 仅含 `SOURCES.md`、`MANIFEST.md` 两份来源资料，不含未许可样本。
 
 **2. 验证安装**
 
@@ -195,7 +195,7 @@ humanize-writing/
 │   ├── corpus_build.py      # 语料下载、清洗、切分与 manifest 校验
 │   ├── evidence_measure.py  # 在冻结语料上测量规则与特征的区分力
 │   └── install.mjs          # npx 安装器（复制技能文件，不改配置）
-└── tests/                   # 24 组、363 项单元测试 + 真实任务评测集 + selftest + 冻结语料
+└── tests/                   # 24 组、374 项单元测试 + 真实任务评测集 + selftest + 冻结语料
 ```
 
 ## 命令行工具
@@ -295,6 +295,10 @@ python -B scripts/compare_report.py 原稿.md 修订稿.md --format md
 python -B scripts/compare_report.py 原稿.md 修订稿.md --format html --semantic 人工判读.json
 ```
 
+报告输出不能与改前、改后或 `--semantic` 文件相同，包括默认文件名碰撞、相对路径/大小写别名、符号链接/junction 和硬链接；拒绝时返回2，不改输入。独立的已有报告仍可覆盖；输出为符号链接时保留链接并更新其解析目标，独立报告的其他硬链接保留旧内容。目录、缺失父目录、只读或实际写权限不足均报错，不自动建目录。
+
+写报告先在目标同目录完整暂存、flush 后替换，失败不截断旧报告。已有报告的权限在暂存正文写入前应用：Windows复制DACL并用不忽略ACL合并错误的 `ReplaceFileW` 保留权限；POSIX复制可支持的权限/扩展属性，新报告遵循umask。若Windows替换后的恢复也失败，会报告旧文件备份位置。生成期间检测到路径/文件元数据变化则停止替换；这不是跨进程锁，也不承诺抵御任意并发操作或断电。
+
 同一规则集评改前改后两稿，输出指标对比表、分级命中清单（区分明确词项与规则家族，不以同标签冒认同一证据）、逐段标红对照，可合并人工判读 JSON。第五节另做受保护内容的机械比对。它展示“改了什么、哪些指标变了”，不证明改得更好。
 
 - 原文：值得注意的是，系统将于周六22:00停机维护2小时，在此期间用户将无法登录。
@@ -304,6 +308,8 @@ python -B scripts/compare_report.py 原稿.md 修订稿.md --format html --seman
 对比报告仅在两稿 lint 均为 `ok`、语言计量口径和实际规则范围（完整中文/有限词表）一致时给数值变化；任一稿为 `short`、`limited`、`unsupported` 或规则范围不同，MD、HTML 与终端均标明“不作数值改善比较”，不把未检出写成已解决。英文数量按 ASCII 词形近似统计，句长单位为词/句，句段按英文标点与段落计数；它不是语言识别或英语句法分析。auto 中文稿偶含 Python/USB 不会仅因出现英文词而改变可比范围。
 
 同一标签可能包含多种词项或多条证据。对 `[AI 词]`、`[英文 AI 词]` 的明确重复词项，只说明该词项是否仍触发对应规则，不断言字面从全文消失或原位置相同；其余项只显示相同规则说明或家族线索，无法配对就明确提示。人工 JSON 的 `candidate` 优先用完整候选行；历史短名称/片段仅在一条判读唯一对应一条候选时自动挂靠。通用标签、多对多、重复项和说明行不挂靠，报告保留原判读表并说明未配对原因。
+
+长稿基准可单独运行 `python -B tests/benchmark_compare_report.py`（不属于计时门槛测试）。同机同Python，在v0.60.12源码上复制同一基准脚本再运行即可对比：它使用非空叙述稿和有标题/链接/代码的结构稿，分别记录纯渲染及完整CLI的3次中位数与正文SHA256。开发机Windows/Python3.11中，12.4万字符结构稿MD渲染约229→83ms、完整CLI约735→586ms，HTML渲染237→78ms、完整CLI725→586ms；5.8万字符叙述稿渲染51→34ms，但完整CLI361→401ms，未获全流程提速。四份MD/HTML渲染正文均与旧版逐字节一致；这些是本机样本，不代表所有长稿都会更快。
 
 ### guard_text.py：受保护内容比对
 
@@ -356,7 +362,7 @@ python -B scripts/evidence_measure.py
 | `writing_project.py` | 操作成功 / 所查范围通过 | 未齐、过期或未通过 | 参数、路径或状态格式错误 |
 | `ledger_check.py` | 检查完整且无红线（仍可能有黄线） | 存在红线 | 输入不完整或调用错误（优先于红线） |
 | `ai_smell_lint.py` | 未超静态阈值 | 超过静态阈值，需按文体核读 | 输入不足、语言未确认或参数错误 |
-| `compare_report.py` | 报告已生成 | — | 输入或判读 JSON 无法读取 |
+| `compare_report.py` | 报告已生成 | — | 输入/判读无法读取、输出别名碰撞或写入失败 |
 | `guard_text.py` | 未发现未登记 hard 项（可仍有观察项） | `--strict` 下有未登记 hard 项 | 输入或 allow 文件无法读取 |
 | `ai_rate.py` | 已评分 / 已训练 / 已打印（含 `insufficient` 与 `out_of_domain`） | — | 输入无法解码或参数错误 |
 
@@ -368,7 +374,7 @@ python -B scripts/evidence_measure.py
 
 | 项目 | 现状 |
 |---|---|
-| 自动化测试 | 363 项 unittest 无失败（5 项 C-ReD 语料测试按设计跳过）；`selftest.py` RC=0 |
+| 自动化测试 | 374 项 unittest 无失败（本机5项可选C-ReD及1项文件symlink权限测试跳过；平台专用测试按环境运行）；`selftest.py` RC=0 |
 | 语义评测 | `tests/eval/`：26 条路由用例、7 组改稿盲评、20 条语义保真探针、3 条长篇续写漂移、1 个文件模式注入样例；需另起模型会话按协议运行 |
 | 结构审计 | 全部文件 UTF-8 / LF；本地链接可达；84 篇 references 均有加载入口 |
 | 规则台账 | 41 条（加权 16 / 观察 15 / 状态 10），探针逐条驱动；10 条附 HC3 实测登记 |
