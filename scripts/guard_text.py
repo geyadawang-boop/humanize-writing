@@ -25,11 +25,6 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ai_smell_lint as lint  # noqa: E402
 
-FENCE_RE = re.compile(
-    r"^[ \t]{0,3}(?P<fence>`{3,}|~{3,})[ \t]*(?P<info>[^\n]*)\n"
-    r"(?P<body>.*?)^[ \t]{0,3}(?P=fence)[ \t]*$",
-    re.M | re.S,
-)
 FRONTMATTER_RE = re.compile(r"\A---\n(.*?)\n---[ \t]*(?:\n|$)", re.S)
 INLINE_RE = re.compile(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)")
 HEADING_RE = re.compile(r"^(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$", re.M)
@@ -220,13 +215,13 @@ def _extract(text):
         frontmatter = {"status": "unclosed", "raw": None, "keys": {}, "line": 1}
 
     code_blocks = []
-    for m in FENCE_RE.finditer(text):
+    for start, stop, info, body in lint.fenced_blocks(text):
         code_blocks.append({
-            "value": (m.group("info").strip(), m.group("body").rstrip("\n")),
-            "info": m.group("info").strip(),
-            "line": line_at(m.start()),
+            "value": (info, body.rstrip("\n")),
+            "info": info,
+            "line": line_at(start),
         })
-        spans.append((m.start(), m.end()))
+        spans.append((start, stop))
     masked = _blank_spans(text, spans)
 
     table_source = masked

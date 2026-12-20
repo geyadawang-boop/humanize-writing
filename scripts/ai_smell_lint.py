@@ -319,9 +319,40 @@ def read_text(path):
         return decode_bytes(f.read())
 
 
+def fenced_blocks(text):
+    """Yield closed line fences; unmatched openers leave the draft readable."""
+    active, offset = None, 0
+    for line in text.splitlines(keepends=True):
+        value = line.rstrip('\r\n')
+        if active is None:
+            match = re.match(r'^[ \t]{0,3}(`{3,}|~{3,})([^\r\n]*)$', value)
+            if match and not (match[1][0] == '`' and '`' in match[2]):
+                active = (offset, offset + len(line), match[1], match[2].strip())
+        else:
+            start, body_start, token, info = active
+            if re.fullmatch(r'[ \t]{0,3}' + re.escape(token[0]) + '{' + str(len(token)) + r',}[ \t]*', value):
+                yield start, offset + len(line), info, text[body_start:offset]
+                active = None
+        offset += len(line)
+
+
+def strip_block_metadata(t):
+    front = re.match(r'\A---\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|$)', t, re.S)
+    if front:
+        rows = [line for line in front[1].splitlines() if line.strip() and not line.lstrip().startswith('#')]
+        if rows and all(re.match(r'^[A-Za-z_][\w-]*[ \t]*:(?:[ \t]|$)', line) for line in rows):
+            t = t[front.end():]
+    pieces, end = [], 0
+    for start, stop, _, _ in fenced_blocks(t):
+        pieces.extend((t[end:start], ' '))
+        end = stop
+    t = ''.join(pieces) + t[end:]
+    return t
+
+
 def strip_markdown(t):
-    t = re.sub(r"```[\s\S]*?```", " ", t)
-    t = re.sub(r"`[^`]*`", " ", t)
+    t = strip_block_metadata(t)
+    t = re.sub(r"`[^`\r\n]*`", " ", t)
     t = re.sub(r"!\[[^\]]*\]\([^)]*\)", " ", t)
     t = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", t)
     t = re.sub(r"^#{1,6}\s+", "", t, flags=re.M)
@@ -332,8 +363,11 @@ def strip_markdown(t):
     return t
 
 
+_CHINESE_RUN = re.compile(r"[\u4e00-\u9fff]+")
+
+
 def chinese_len(s):
-    return len(re.findall(r"[\u4e00-\u9fff]", s))
+    return sum(map(len, _CHINESE_RUN.findall(s)))
 
 
 def sentences(text):
@@ -485,7 +519,7 @@ def line_structure_observations(body, raw=None):
     no score can be given, and on the scored path when the text is line-dominant. Zero weight,
     no judgment, no thresholds to hit.
     """
-    if is_list_or_table(raw if raw is not None else body):
+    if is_list_or_table(strip_block_metadata(raw) if raw is not None else body):
         return []
     lines = [ln.strip() for ln in body.split("\n") if chinese_len(ln.strip()) >= 2]
     if len(lines) < 4:
@@ -532,6 +566,7 @@ def _sample(seq, limit=CANDIDATE_LIMIT):
 
 def veto_observations(raw):
     """X 级：已否决特征只计数，永不进入改写建议，也不计分。"""
+    raw = strip_block_metadata(raw)
     out = []
     ordinals = VETO_ORDINAL.findall(raw)
     if ordinals:
@@ -784,7 +819,7 @@ def check(text, genre="general", language="auto"):
     # v0.51：同一条件（行多句少）下补出 [分行结构]——此前它只在短样本路径可达，
     #        超过 100 有效中文的长诗/歌词反而永远拿不到行级位置统计。
     lines = [ln for ln in body.split("\n") if chinese_len(ln.strip()) >= 2]
-    if not is_list_or_table(text) and len(lines) >= 8 and len(sents) * 3 <= len(lines):
+    if not is_list_or_table(strip_block_metadata(text)) and len(lines) >= 8 and len(sents) * 3 <= len(lines):
         add(0, "[分行] %d 行短行只切出 %d 句：行末没有句末标点时句子会跨行连读，"
                "句长、短句占比与段落类检查在这里几乎没有对象。此行为测量说明，不计分、"
                "不评价分行/跨行/节奏的好坏，也不因分行整齐或参差加减分" % (len(lines), len(sents)))

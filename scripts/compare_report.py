@@ -168,9 +168,53 @@ def paragraphs_of(text):
 
 def inline_diff(old, new, mode):
     """字符级对照：删除标红、新增标绿；md 用删除线/粗体，html 用 del/ins。"""
-    sm = difflib.SequenceMatcher(None, old, new)
-    out = []
-    for tag, i1, i2, j1, j2 in sm.get_opcodes():
+    prefix = 0
+    while prefix < min(len(old), len(new)) and old[prefix] == new[prefix]:
+        prefix += 1
+    suffix = 0
+    while (suffix < min(len(old), len(new)) - prefix
+           and old[-suffix - 1] == new[-suffix - 1]):
+        suffix += 1
+    lead = old[:prefix]
+    tail = old[len(old) - suffix:] if suffix else ''
+    old = old[prefix:len(old) - suffix if suffix else len(old)]
+    new = new[prefix:len(new) - suffix if suffix else len(new)]
+    # Disable popularity pruning only on a bounded residual; large changes
+    # retain SequenceMatcher's protection against quadratic repeated text.
+    sm = difflib.SequenceMatcher(None, old, new, autojunk=len(old) * len(new) > 1000000)
+    out = [html.escape(lead) if mode == 'html' else lead]
+    opcodes = None
+    if 0 < abs(len(old) - len(new)) <= 64 and min(len(old), len(new)) > 1000:
+        shorter, longer = (old, new) if len(old) < len(new) else (new, old)
+        offset = longer.find(shorter)
+        if offset >= 0:
+            stop = offset + len(shorter)
+            if len(old) < len(new):
+                opcodes = [('insert', 0, 0, 0, offset),
+                           ('equal', 0, len(old), offset, stop),
+                           ('insert', len(old), len(old), stop, len(new))]
+            else:
+                opcodes = [('delete', 0, offset, 0, 0),
+                           ('equal', offset, stop, 0, len(new)),
+                           ('delete', stop, len(old), len(new), len(new))]
+    if len(old) == len(new) and len(old) > 1000:
+        different = [i for i, (a, b) in enumerate(zip(old, new)) if a != b]
+        if len(different) <= len(old) // 100:
+            # Sparse aligned substitutions have exact unchanged anchors even
+            # when every character is too popular for SequenceMatcher.
+            opcodes, cursor = [], 0
+            for i in different:
+                if cursor < i:
+                    opcodes.append(('equal', cursor, i, cursor, i))
+                if opcodes and opcodes[-1][0] == 'replace' and opcodes[-1][2] == i:
+                    previous = opcodes.pop()
+                    opcodes.append(('replace', previous[1], i + 1, previous[3], i + 1))
+                else:
+                    opcodes.append(('replace', i, i + 1, i, i + 1))
+                cursor = i + 1
+            if cursor < len(old):
+                opcodes.append(('equal', cursor, len(old), cursor, len(new)))
+    for tag, i1, i2, j1, j2 in (sm.get_opcodes() if opcodes is None else opcodes):
         a, b = old[i1:i2], new[j1:j2]
         if tag == "equal":
             out.append(html.escape(a) if mode == "html" else a)
@@ -185,6 +229,7 @@ def inline_diff(old, new, mode):
                 out.append("~~%s~~" % a)
             if b:
                 out.append("**%s**" % b)
+    out.append(html.escape(tail) if mode == 'html' else tail)
     return "".join(out)
 
 
@@ -202,6 +247,14 @@ def _quick_ratio(left, right):
 def diff_blocks(before_text, after_text):
     """段落级 opcodes；改写段配对做字符级对照。返回 [(kind, payload)]。"""
     a, b = paragraphs_of(before_text), paragraphs_of(after_text)
+    prefix = 0
+    while prefix < min(len(a), len(b)) and a[prefix] == b[prefix]:
+        prefix += 1
+    suffix = 0
+    while suffix < min(len(a), len(b)) - prefix and a[-suffix - 1] == b[-suffix - 1]:
+        suffix += 1
+    a = a[prefix:len(a) - suffix if suffix else len(a)]
+    b = b[prefix:len(b) - suffix if suffix else len(b)]
     sm = difflib.SequenceMatcher(None, a, b)
     blocks = []
     for tag, i1, i2, j1, j2 in sm.get_opcodes():
@@ -217,6 +270,8 @@ def diff_blocks(before_text, after_text):
                 old = a[i1 + k] if i1 + k < i2 else ""
                 new = b[j1 + k] if j1 + k < j2 else ""
                 if old and new:
+                    if old == new:
+                        continue
                     # 相似度过低说明两段本来就不是同一段，硬做字符对照会把整段涂花；
                     # 这种情况退回「删一段 + 增一段」。
                     ratio = _quick_ratio(old, new)

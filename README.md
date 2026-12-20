@@ -4,7 +4,7 @@
 
 | 项目 | 说明 |
 |---|---|
-| 当前版本 | v0.60.13（程序与 lint 规则集 0.46） |
+| 当前版本 | v0.60.14（程序与 lint 规则集 0.46） |
 | 文档语言 | 简体中文 |
 | 运行依赖 | Python 3.8+，仅标准库，无需安装第三方包 |
 | 许可证 | [Apache-2.0](LICENSE) |
@@ -71,7 +71,7 @@ Claude Code（macOS/Linux）: ~/.claude/skills/humanize-writing
 
 Trae 或其他支持 `SKILL.md` 的环境放入各自的 skills 目录即可。技能以自身根目录定位脚本，不依赖当前工作目录。
 
-还可以先做本地打包再复制：`npm pack` 生成 `humanize-writing-0.60.13.tgz`，解包后顶层目录实际为 `package/`；把它重命名为 `humanize-writing` 再复制到 skills 目录，使最终路径是 `skills/humanize-writing/SKILL.md`（不是多嵌套一层 `package/`）。包内 `tests/corpus_cred/` 仅含 `SOURCES.md`、`MANIFEST.md` 两份来源资料，不含未许可样本。
+还可以先做本地打包再复制：`npm pack` 生成 `humanize-writing-0.60.14.tgz`，解包后顶层目录实际为 `package/`；把它重命名为 `humanize-writing` 再复制到 skills 目录，使最终路径是 `skills/humanize-writing/SKILL.md`（不是多嵌套一层 `package/`）。包内 `tests/corpus_cred/` 仅含 `SOURCES.md`、`MANIFEST.md` 两份来源资料，不含未许可样本。
 
 **2. 验证安装**
 
@@ -195,7 +195,7 @@ humanize-writing/
 │   ├── corpus_build.py      # 语料下载、清洗、切分与 manifest 校验
 │   ├── evidence_measure.py  # 在冻结语料上测量规则与特征的区分力
 │   └── install.mjs          # npx 安装器（复制技能文件，不改配置）
-└── tests/                   # 24 组、374 项单元测试 + 真实任务评测集 + selftest + 冻结语料
+└── tests/                   # 单元测试 + 真实任务评测集 + selftest + 冻结语料
 ```
 
 ## 命令行工具
@@ -374,7 +374,7 @@ python -B scripts/evidence_measure.py
 
 | 项目 | 现状 |
 |---|---|
-| 自动化测试 | 374 项 unittest 无失败（本机5项可选C-ReD及1项文件symlink权限测试跳过；平台专用测试按环境运行）；`selftest.py` RC=0 |
+| 自动化测试 | 381 项 unittest 无失败（本机5项可选C-ReD测试跳过；平台专用测试按环境运行）；`selftest.py` RC=0 |
 | 语义评测 | `tests/eval/`：26 条路由用例、7 组改稿盲评、20 条语义保真探针、3 条长篇续写漂移、1 个文件模式注入样例；需另起模型会话按协议运行 |
 | 结构审计 | 全部文件 UTF-8 / LF；本地链接可达；84 篇 references 均有加载入口 |
 | 规则台账 | 41 条（加权 16 / 观察 15 / 状态 10），探针逐条驱动；10 条附 HC3 实测登记 |
