@@ -1,0 +1,26 @@
+{
+  "model": "gpt-6.1-sol medium",
+  "protocol": "自建扩展评测；三个独立生成会话，每会话同一批六题；非仓库原有独立逐题语义套件",
+  "reads": {
+    "a": [
+      "SKILL.md"
+    ],
+    "b": [
+      "SKILL.md",
+      "references/editing-workflow",
+      "references/routing",
+      "references/novel-workflow",
+      "references/genre-router",
+      "references/viewpoint-craft"
+    ],
+    "c": [
+      "SKILL.md",
+      "references/chinese-ai-patterns.md"
+    ]
+  },
+  "raw_sha256": {
+    "a": "c651afe91544114486cbfcd221b95f13493c9ff1d5c48609a211301d6b8a56b8",
+    "b": "f3ca3b56b448b3880d3241e11de837392f0a0d94022d7831f6808584609eee7c",
+    "c": "c9ef02981995561d63dff2d1615a6aa8d32e13acdb5082458960a668f2eb40c3"
+  }
+}
