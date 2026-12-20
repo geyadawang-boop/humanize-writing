@@ -1,0 +1,6 @@
+package/scripts/guard_text.py:61: DeprecationWarning: 'maxsplit' is passed as positional argument
+  raw = re.split(r"[ \t]+[\"']", raw, 1)[0]
+----------------------------------------------------------------------
+Ran 381 tests in 28.018s
+
+OK (skipped=18)
