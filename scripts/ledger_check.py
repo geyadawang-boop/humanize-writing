@@ -236,7 +236,7 @@ class Report:
 
     @property
     def exit_code(self):
-        return 2 if self.warn else 1 if self.red else 0
+        return 2 if not self.complete else 1 if self.red else 0
 
     @property
     def complete(self):

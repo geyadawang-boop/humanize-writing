@@ -624,7 +624,8 @@ def eval_external(model, classic_dir, cred_dir, calib_dir, *, custom=()):
             rows.append({"set": label, "n": len(pairs), "human_n": len(hs), "ai_n": len(ais),
                          "auc": round(auc([0] * len(hs) + [1] * len(ais), hs + ais), 4)})
             continue
-        scores = _eval_scores(model, folder, lambda n, marker=metadata: n.endswith(".md") and not n.upper().startswith(marker))
+        scores = _eval_scores(model, folder, lambda n, marker=metadata:
+                              n.endswith(".md") and not n.upper().startswith(marker))
         if not scores:
             if key in custom:
                 raise ValueError("--%s 目录没有有效的 Markdown 样本" % key)

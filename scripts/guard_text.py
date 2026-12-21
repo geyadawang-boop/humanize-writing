@@ -54,7 +54,7 @@ def _link_target(raw):
     if raw.startswith("<") and ">" in raw:
         raw = raw[1:raw.index(">")]
     else:
-        raw = re.split(r"[ \t]+[\"']", raw, 1)[0]
+        raw = re.split(r"[ \t]+[\"']", raw, maxsplit=1)[0]
     return raw.strip()
 
 

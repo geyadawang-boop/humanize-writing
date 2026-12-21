@@ -73,7 +73,7 @@ Trae 或其他支持 `SKILL.md` 的环境放入各自的 skills 目录即可。�
 
 还可以先做本地打包再复制：`npm pack` 生成 `humanize-writing-0.60.16.tgz`，解包后顶层目录实际为 `package/`；把它重命名为 `humanize-writing` 再复制到 skills 目录，使最终路径是 `skills/humanize-writing/SKILL.md`（不是多嵌套一层 `package/`）。包内 `corpora/corpus_cred/` 仅含 `SOURCES.md`、`MANIFEST.md` 两份来源资料，不含未许可样本。
 
-**2. 确认脚本与模型可读**
+**2. 确认脚本可用**
 
 ```bash
 python -B scripts/ai_smell_lint.py --help
@@ -349,11 +349,11 @@ python -B scripts/ai_rate.py explain
 ### corpus_build.py 与 evidence_measure.py：复现
 
 ```bash
-python -B scripts/corpus_build.py --download --out <输出目录>
+python -B scripts/corpus_build.py --download
 python -B scripts/evidence_measure.py
 ```
 
-指定 `--out` 时，配对文件和清单都写入指定目录，清单路径相对该目录。默认输出到项目的 `corpora/`，保留从项目根目录解析路径的格式。
+使用 `--out <目录>` 时，配对文件和清单都写入指定目录，清单路径相对该目录。默认输出到项目的 `corpora/`，保留从项目根目录解析路径的格式。
 
 `corpus_build.py` 下载 HC3-Chinese、清洗成同题配对、按 `sha256(id)` 切成 train/cal/test 并写 manifest 校验和；`evidence_measure.py` 在冻结语料上测量 31 个特征的 δ=2·AUC−1 与 41 条规则的命中率差，输出 [feature-evidence.json](references/feature-evidence.json) 与 [rule-measurements.json](references/rule-measurements.json)。`--update-ledger` 只登记实测值，不改权重、不升规则集版本。语料来源、许可与未随包数据集见 [语料清单](references/corpus-manifest.md)。
 

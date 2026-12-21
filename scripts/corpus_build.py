@@ -15,6 +15,7 @@
 """
 
 import argparse
+from datetime import date
 import hashlib
 import json
 import os
@@ -260,7 +261,7 @@ def main(argv=None):
 
     manifest = {
         "version": "0.60",
-        "built": "2026-11-12",
+        "built": date.today().isoformat(),
         "source": {
             "name": "HC3-Chinese (Human ChatGPT Comparison Corpus, 中文版)",
             "url": HF_URL,

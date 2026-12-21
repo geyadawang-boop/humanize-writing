@@ -75,21 +75,21 @@ function isInside(parent, child) {
 }
 
 // Keep direct checkout installs aligned with the published file list.
-// Directories in the manifest contain data only. Executables are listed individually.
+// Data entries use a single filename glob. Each executable is named explicitly.
 function packageFiles() {
   const files = ['package.json'];
   for (const entry of PACKAGE.files) {
-    const directory = entry.endsWith('/');
-    const rel = registeredPath(directory ? entry.slice(0, -1) : entry);
-    const full = join(ROOT, rel);
-    if (directory) {
-      for (const item of readdirSync(full, { withFileTypes: true })) {
-        if (item.isFile() && /\.(md|json|jsonl)$/.test(item.name)) {
-          files.push(rel + '/' + item.name);
-        }
-      }
-    } else {
+    const rel = registeredPath(entry);
+    const pattern = rel.match(/^(.+)\/\*(\.(?:md|json|jsonl))$/);
+    if (!pattern) {
       files.push(rel);
+      continue;
+    }
+    const [, dir, suffix] = pattern;
+    for (const item of readdirSync(join(ROOT, dir), { withFileTypes: true })) {
+      if (item.isFile() && item.name.endsWith(suffix)) {
+        files.push(dir + '/' + item.name);
+      }
     }
   }
   return files;
