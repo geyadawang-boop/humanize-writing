@@ -69,7 +69,7 @@
 
 ## 8. 规则台账
 
-[rule-ledger.json](rule-ledger.json) 登记全部 41 条规则的标签、类型、权重、证据与探针；`tests/test_rule_ledger.py` 逐条驱动，保证新增规则必须登记、观察项永远零权重、文体门控生效。源码里存在的标签不得游离于台账之外。其中 10 条另有 `measured_v060`：HC3-Chinese 5203 对上的人类/AI 触发率与差值（百分点），由 `scripts/evidence_measure.py` 生成；它只作证据登记，不改权重，所以 `ruleset_version` 仍是 0.46。
+[rule-ledger.json](rule-ledger.json) 登记全部 41 条规则的标签、类型、权重与证据。维护时应核对新增规则必须登记、观察项永远零权重、文体门控生效。源码里存在的标签不得游离于台账之外。其中 10 条另有 `measured_v060`：HC3-Chinese 5203 对上的人类/AI 触发率与差值（百分点），由 `scripts/evidence_measure.py` 生成；它只作证据登记，不改权重，所以 `ruleset_version` 仍是 0.46。
 
 ## 9. 批量与对比
 

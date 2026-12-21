@@ -660,12 +660,11 @@ def inspect_project(root, state, final=False, require_reviews=True):
 
 def record_review(root, state, scope, reviewer, evidence, verdict, source):
     assert_editable(state)
-    if scope != 'final':
-        unit_record(state, scope)
+    unit = unit_record(state, scope) if scope != 'final' else None
     snap = snapshot(root, state)
     if not isinstance(state.get('checkpoint'), dict) or state['checkpoint'].get('fingerprint') != snap['fingerprint']:
         raise ProjectError('先 checkpoint；不能为未同步版本记录评阅')
-    if scope != 'final' and not has_content(read_text(root, unit_record(state, scope)['file']), allow_quotes=True):
+    if unit is not None and not has_content(read_text(root, unit['file']), allow_quotes=True):
         raise ProjectError('空正文不能登记评阅')
     path = inside(root, evidence)
     if not path.is_file() or not has_content(read_text(root, evidence)):
@@ -824,7 +823,6 @@ def main(argv=None):
             if state['stage'] != 'complete':
                 raise ProjectError('项目尚未登记完结，无需重开；暂停项目请用 resume')
             invalidate(state)
-            state['stage'] = 'revising'
             state['next_step'] = args.next_step
             state['checkpoint'] = None
             state['reviews'].pop('final', None)
@@ -851,7 +849,7 @@ def main(argv=None):
 
 if __name__ == '__main__':
     # Only the executable entry point owns its streams; importing this module
-    # must not alter a host application's or a test runner's output encoding.
+    # must not alter the host application's output encoding.
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, 'reconfigure'):
             stream.reconfigure(encoding='utf-8', errors='backslashreplace')

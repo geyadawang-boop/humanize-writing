@@ -46,9 +46,7 @@ def load_all():
             for line in f:
                 line = line.strip()
                 if line:
-                    r = json.loads(line)
-                    r["split"] = split
-                    rows.append(r)
+                    rows.append(json.loads(line))
     return rows
 
 
@@ -118,7 +116,7 @@ def rule_evidence(rows):
         for label in ("human", "ai"):
             text = r[label]
             issues, status = L.check(text, genre="general", language="zh")
-            if status not in ("ok", "limited"):
+            if status != "ok":
                 continue
             totals[label] += 1
             seen = {}

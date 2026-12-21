@@ -212,8 +212,6 @@ def inline_diff(old, new, mode):
                 else:
                     opcodes.append(('replace', i, i + 1, i, i + 1))
                 cursor = i + 1
-            if cursor < len(old):
-                opcodes.append(('equal', cursor, len(old), cursor, len(new)))
     for tag, i1, i2, j1, j2 in (sm.get_opcodes() if opcodes is None else opcodes):
         a, b = old[i1:i2], new[j1:j2]
         if tag == "equal":
@@ -326,12 +324,11 @@ def _candidate_targets(candidate, candidates):
     return exact or [m for m in _candidate_rows(candidates) if value in m]
 
 
-def _verdict_for(message, semantic, candidates=None):
+def _verdict_for(message, semantic, candidates):
     """Exact full rows win; historical names/fragments must uniquely resolve.
 
     Generic labels, many-to-many matches, duplicates and disclaimers stay unpaired.
     """
-    candidates = [message] if candidates is None else candidates
     if message not in _candidate_rows(candidates) or candidates.count(message) != 1:
         return None
     exact = [item for item in semantic or () if item['candidate'].strip() == message.strip()]
@@ -792,7 +789,7 @@ def main(argv=None):
                         args.before, args.after, semantic, args.title)
     try:
         write_report(out, page, inputs, prepared=prepared)
-    except (OSError, UnicodeError, ValueError, RuntimeError) as exc:
+    except (OSError, ValueError, RuntimeError) as exc:
         print('无法写入报告：%s' % exc, file=sys.stderr)
         return 2
     print("报告 → %s\n%s" % (out, conclusion(before, after)))

@@ -247,13 +247,6 @@ def cjk_count(text):
     return len(CJK_RE.findall(text or ""))
 
 
-def text_units(text):
-    """有效计量单位：汉字 + ASCII 词形。与 lint 的口径保持一致。"""
-    body = text or ""
-    words = len(re.findall(r"[A-Za-z]+(?:'[A-Za-z]+)?", body))
-    return cjk_count(body), words
-
-
 def sentences(text):
     parts = [p.strip() for p in SENT_SPLIT_RE.split(text or "") if p.strip()]
     return parts or ([text.strip()] if text and text.strip() else [])

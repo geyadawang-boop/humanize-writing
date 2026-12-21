@@ -85,14 +85,11 @@ ledger/chapter-progress.md
 python -B scripts/ledger_check.py 项目目录 --current-chapter 60 --current-volume 2
 python -B scripts/ledger_check.py 项目目录 --current-chapter 60 --current-volume 2 --final
 python -B scripts/ledger_check.py 项目目录 --current-chapter 60 --current-volume 2 --mid-gap 40 --mid-wake-gap 70
-python -B scripts/ledger_check.py --demo
 ```
 
 - `--help` 列出实际支持的阈值参数：`--short-gap`、`--mid-gap`、`--mid-wake-gap`、`--long-wake-gap`、`--overdue-hard`、`--overdue-ratio`、`--power-lag-red`、`--outline-gap`、`--questions-hard`、`--curve-window`、`--curve-high`、`--curve-low`。列名不支持任意命令行覆盖。项目应记录所采用的阈值，避免不同会话更换口径。
 - **退出码0**：已完成适用检查且无红线，**仍可能有黄线**；不是“作品全绿”。**退出码1**：存在红线。**退出码2**：用法或输入不完整，优先于红线，不能据此宣布健康或完结。
 - Python API 保持 `run_checks(root, cur_ch=None, cur_vol=None, final=False, thresholds=None)`，返回 `Report`；`red / yellow / ok / warn` 为字符串列表，`complete` 表示没有输入问题，`exit_code` 与命令行一致。可选 `thresholds` 的键为参数名的下划线写法。
-- `--demo` 故意含红线：出现 `DEMO PASS` 且退出码1才是预期，不要把退出码1误认成演示脚本损坏。
-- 回归测试：`python -B -m unittest discover -s tests -p test_ledger_check.py -v`。测试验证解析和检查语义，不替代作品审读，也不会替用户后台持续检查。
 
 ## 六、模板与知识来源
 

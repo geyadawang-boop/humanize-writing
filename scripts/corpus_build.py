@@ -27,7 +27,6 @@ import urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 OUT_DIR = os.path.join(ROOT, "corpora")
-PAIR_DIR = os.path.join(OUT_DIR, "pairs")
 
 SOURCE_URL = "https://www.modelscope.cn/api/v1/datasets/simpleai/HC3-Chinese"
 HF_URL = "https://huggingface.co/datasets/Hello-SimpleAI/HC3-Chinese"
@@ -138,23 +137,22 @@ def build(rows, full=False):
     allow = {"baike", "open_qa", "finance", "law", "nlpcc_dbqa"}
     if full:
         allow |= {"psychology", "medicine"}
-    for idx, r in enumerate(rows):
+    for r in rows:
         domain = (r.get("source") or "").strip()
         if domain not in allow:
             skipped["domain"] += 1
             continue
         humans = [clean(a) for a in (r.get("human_answers") or []) if a]
         ais = [clean(a) for a in (r.get("chatgpt_answers") or []) if a]
+        candidates = (humans, ais)
         humans = [a for a in humans if acceptable(a)]
         ais = [a for a in ais if acceptable(a)]
         if not humans or not ais:
-            skipped["short"] += 1
+            risk = any(group and all(has_risk(a) for a in group) for group in candidates)
+            skipped["risk" if risk else "short"] += 1
             continue
         human = truncate(max(humans, key=cjk_len))
         ai = truncate(max(ais, key=cjk_len))
-        if has_risk(human) or has_risk(ai):
-            skipped["risk"] += 1
-            continue
         key = sha256_text(human)[:16]
         if key in seen:
             skipped["dup"] += 1
@@ -240,13 +238,16 @@ def main(argv=None):
         raise SystemExit("可用配对仅 %d 条，检查源文件或过滤条件" % len(pairs))
 
     buckets = split(pairs)
-    os.makedirs(PAIR_DIR, exist_ok=True)
+    output = os.path.abspath(args.out)
+    pair_dir = os.path.join(output, "pairs")
+    path_base = ROOT if output == OUT_DIR else output
+    os.makedirs(pair_dir, exist_ok=True)
     files = {}
     for name, items in buckets.items():
-        out = os.path.join(PAIR_DIR, "hc3_%s.jsonl" % name)
+        out = os.path.join(pair_dir, "hc3_%s.jsonl" % name)
         write_jsonl(out, items)
         files[name] = {
-            "path": os.path.relpath(out, ROOT).replace(os.sep, "/"),
+            "path": os.path.relpath(out, path_base).replace(os.sep, "/"),
             "pairs": len(items),
             "sha256": sha256_file(out),
         }
@@ -287,7 +288,7 @@ def main(argv=None):
         "split_rule": "sha256(id) 取模 1000 → 700/150/150，同 id 不跨切分",
         "domain_counts": domains,
     }
-    with open(os.path.join(OUT_DIR, "manifest.json"), "w", encoding="utf-8", newline="\n") as f:
+    with open(os.path.join(output, "manifest.json"), "w", encoding="utf-8", newline="\n") as f:
         json.dump(manifest, f, ensure_ascii=False, indent=2)
         f.write("\n")
 
