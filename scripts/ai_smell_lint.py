@@ -44,11 +44,11 @@
     段落开头/总结式结尾；fiction 关闭段落开头与程度用语（程度副词常承担人物声口）；
     speech 关闭路标词/顿号连排/总结式结尾/展望式收尾（致辞结尾的祝愿属文体功能）；
     email 同 general。
-    豁免清单仅参考 tests/corpus/ 四篇历史设计样本，不构成各文体充分标定（出处见 corpus/SOURCES.md）。
+    豁免清单仅参考四篇历史设计样本，不构成各文体充分标定。
     四字套话连缀/段首序数/文艺比喻/抽象名词化/礼貌框架全文体生效，不进豁免清单
     （展望式收尾自 v0.59 起对 speech 关闭，其余文体仍生效）；段内枚举（v0.23）进
     tech/academic/official 豁免清单——"一是…二是…"式平行编号是技术规范与公文的
-    常规结构（TECH_SPEC 即设计样本，见 tests/selftest.py ⑬）。
+    常规结构。
     四字套话按密度判（≥3 处且 ≥2 对/300 字）；法律等文体的术语性并列可能合理，
     命中后仍需按语境判断，不保证豁免。
 退出码:
@@ -79,8 +79,8 @@ SCORE_NORM_CHARS = 300
 # 混合文本门槛：中英各自都没到自己的门槛、但合起来已够判时，不该判"无法判定"。
 # 判据用「中文字数 + 英文词数」的总量（两者都是"信息单位"，量纲近似可比）。
 MIXED_MIN_UNITS = 100
-# 各文体关闭的检查项（v0.19，依据 tests/corpus/ 四篇真实人写语料在 general 模式下
-# 的实测触发项标定，出处登记见 tests/corpus/SOURCES.md）：技术规范/学术论文/公文
+# 各文体关闭的检查项（v0.19，依据四篇真实人写语料在 general 模式下
+# 的实测触发项标定，见历史来源登记）：技术规范/学术论文/公文
 # 本就需要平行结构与统一句式，硬套"反 AI 结构"规则只会误伤（见 quick-reference.md
 # 「何时不要用这些规则」）。
 #   law：判决书惯用顿号列举证据项、当事人名起段、"首先/其次"引出争点，短句占比/
@@ -183,7 +183,7 @@ FOUR_CHAR_PAIR = re.compile(r"[\u4e00-\u9fff]{4}、[\u4e00-\u9fff]{4}(?![\u4e00-
 # 密度门槛：四字并列要「个数 ≥3 且 ≥2 对/300 字」才算套话。法律文书等文体的
 # 术语性并列（洪秀凤案「原始证据、直接证据」×4 对/约 4900 字 ≈ 0.2 对/300 字）
 # 与演讲口号串（实测 3.6 对/300 字）在密度上相差一个量级，只看绝对个数会误伤；
-# 标定与探针见 tests/selftest.py ⑮，依据登记见 tests/corpus/SOURCES.md。
+# 标定依据见历史版本的语料来源登记。
 FOUR_CHAR_MIN_COUNT = 3
 FOUR_CHAR_MIN_DENSITY = 2.0
 ORDINAL_START = re.compile(r"^(?:首先|其次|再次|最后|第[一二三四五六七八九十]+)[，,：:]")
@@ -196,9 +196,9 @@ OUTLOOK_PATTERNS = (
     re.compile(r"共同[^，。！？]{2,8}[、，]共同"),
     re.compile(r"期待[^。！？]{0,15}(?:相聚|重逢)"),
 )
-# v0.23 新增：模式层指纹。标定依据 tests/corpus_ai_calib/ 七篇独立会话样本
+# v0.23 新增：模式层指纹。标定依据 corpora/corpus_ai_calib/ 七篇独立会话样本
 # （生成时不知 lint 词表，与 corpus_ai 同会话样本互为对照）；真人侧防误报闸 =
-# tests/corpus/ 四篇真实人写语料（闻一多恰 1 处比喻 → count≥2 密度门挡住）。
+# 四篇真实人写语料（闻一多恰 1 处比喻 → count≥2 密度门挡住）。
 SIMILE_RES = (
     re.compile(r"像是?[^，。！？；\n]{1,18}(?:似的|一样|一般)"),
     re.compile(r"(?:就像|好像|宛如|好似|仿佛像)[^，。！？；\n]{2,18}"),
@@ -219,10 +219,6 @@ POLITE_B = re.compile(r"再次感谢")
 # 明确标注不改，用来防止过度清理；本项目语料未复测，故不据此调整任何现有权重。
 VETO_ORDINAL = re.compile(r"(?m)^#{1,6}\s{0,3}[一二三四五六七八九十]+[、.]")
 VETO_RESTATE = ("这意味着", "这表明", "这说明")
-
-# v0.52 指纹：分模型用法偏好的观察量。破折号/引号/分号在不同模型上方向相反，
-# 只能描述本篇分布，不能反推来源模型，也不设目标值。
-FINGERPRINT_MARKS = ("——", "“", "；", "、", "的")
 
 # v0.52 语义候选：脚本只给位置和原文，判读交给按封闭判据逐条答是/否的读者或模型。
 # 候选本身不是问题，也不构成改写理由。
@@ -578,7 +574,7 @@ def veto_observations(raw):
                        "（0.027 vs 0.016/千字），不改、不删、不换成别的连接词" % restate))
     if out:
         out.append((0, "[X 级] 以上是已否决特征，只展示计数以防误改；不计分、不进改写建议。"
-                       "证据来自外部同题配对复测，本项目语料未复测；要改相关权重须先在 tests/ 语料上标定"))
+                       "证据来自外部同题配对复测，本项目语料未复测；要改相关权重须先在独立语料上标定"))
     return out
 
 
@@ -713,7 +709,7 @@ def _iso_signature(sent):
 def isomorphism_runs(body):
     """返回 (两句同构位置, 三句同构位置, 句数)；不适合结构统计时句数为 0。
 
-    单独暴露计数，供规则台账、方向测试与对比报告复用，避免各处各算一遍。
+    单独暴露计数，供规则台账与对比报告复用，避免各处各算一遍。
     """
     if is_list_or_table(body):
         return [], [], 0
@@ -826,7 +822,7 @@ def check(text, genre="general", language="auto"):
         issues.extend(line_structure_observations(body, text))
 
     if skips:
-        add(0, "[genre] %s 文体：已关闭 %s（这些形式在该文体可有正常用途；历史设计样本见 tests/corpus/SOURCES.md，不代表充分标定），其余检查照常" % (genre, "、".join(skips)))
+        add(0, "[genre] %s 文体：已关闭 %s（这些形式在该文体可有正常用途；历史设计样本不代表充分标定），其余检查照常" % (genre, "、".join(skips)))
     lens = [chinese_len(s) for s in sents]
     if "句长" not in skips and len(lens) >= 4:
         std = statistics.pstdev(lens)

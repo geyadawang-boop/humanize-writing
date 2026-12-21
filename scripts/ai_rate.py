@@ -23,7 +23,6 @@
 """
 
 import argparse
-import hashlib
 import json
 import math
 import os
@@ -74,7 +73,7 @@ def band_of(score):
 # ---------------------------------------------------------------- 数据加载
 
 def load_pairs(directory):
-    """读取 hc3_*.jsonl，返回 {split: [(human, ai, domain, id)]}。"""
+    """读取 hc3_*.jsonl，返回 {split: [(human, ai, id)]}。"""
     out = {}
     for name in ("train", "cal", "test"):
         path = os.path.join(directory, "hc3_%s.jsonl" % name)
@@ -86,14 +85,14 @@ def load_pairs(directory):
                     if not line:
                         continue
                     r = json.loads(line)
-                    rows.append((r["human"], r["ai"], r.get("domain", ""), r["id"]))
+                    rows.append((r["human"], r["ai"], r["id"]))
         out[name] = rows
     return out
 
 
 def build_xy(rows):
     X, y, groups = [], [], []
-    for human, ai, domain, pid in rows:
+    for human, ai, pid in rows:
         X.append(F.vector(human))
         y.append(0)
         groups.append(pid)
@@ -127,14 +126,14 @@ def standardize_apply(row, mu, sd):
     return [(row[j] - mu[j]) / sd[j] for j in range(len(row))]
 
 
-def fit_logreg(X, y, epochs=260, lr=0.09, l2=0.008, seed=11):
+def fit_logreg(X, y, epochs=260, lr=0.09, l2=0.008):
     """全批量梯度下降的 L2 逻辑回归；类别已等量，不需加权。"""
     mu, sd = standardize_fit(X)
     Z = [standardize_apply(row, mu, sd) for row in X]
     n = len(Z[0])
     w = [0.0] * n
     b = 0.0
-    for ep in range(epochs):
+    for _ in range(epochs):
         gw = [0.0] * n
         gb = 0.0
         for row, label in zip(Z, y):
@@ -186,7 +185,7 @@ def eer(y, scores):
     n0 = len(y) - n1
     tp = fp = 0
     best = 1.0
-    for s, lab in pairs:
+    for _, lab in pairs:
         if lab == 1:
             tp += 1
         else:
@@ -267,7 +266,7 @@ def calibration_table(y, p, bins=10):
 
 # ---------------------------------------------------------------- 训练
 
-def train(corpora_dir, out_path, epochs=260, seed=11):
+def train(corpora_dir, out_path, epochs=260):
     data = load_pairs(corpora_dir)
     for split in ("train", "cal", "test"):
         if not data.get(split):
@@ -276,7 +275,7 @@ def train(corpora_dir, out_path, epochs=260, seed=11):
     Xcal, ycal, _ = build_xy(data["cal"])
     Xte, yte, gte = build_xy(data["test"])
 
-    model = fit_logreg(Xtr, ytr, epochs=epochs, seed=seed)
+    model = fit_logreg(Xtr, ytr, epochs=epochs)
     a, c = fit_platt({"w": model["w"], "b": model["b"], "mu": model["mu"], "sd": model["sd"]},
                      Xcal, ycal)
     model["platt"] = {"a": round(a, 4), "b": round(c, 4)}
@@ -408,16 +407,6 @@ def _text_warnings(text):
     if re.search(r"(?m)^\s*(第[一二三四五六七八九十百]+[章节回幕场]|[一二三四五六七八九十]+、)", text):
         warns.append("检测到章节/条款编号，结构类特征可能被体裁格式主导。")
     return warns
-
-
-def domain_check(model, text, vec, genre=None):
-    """返回 (warnings, ood_reasons)。
-
-    ood_reasons 非空表示文本不在训练分布内：调用方必须拒绝给分，只保留特征观察。
-    warnings 是可以继续参考的提示，不影响是否评分。文体按标准化后的精确别名匹配，
-    混合、否定或未知声明一律视为分布外。
-    """
-    return _text_warnings(text), _genre_reasons(genre) + _z_reasons(model, vec)
 
 
 def predict_text(model, text, genre=None):
@@ -597,60 +586,59 @@ def format_report(r):
 
 # ---------------------------------------------------------------- 外部评估
 
-def eval_external(model, classic_dir, cred_dir, calib_dir):
+def _eval_scores(model, directory, accepts):
+    scores = []
+    for name in sorted(os.listdir(directory)):
+        if not accepts(name):
+            continue
+        path = os.path.join(directory, name)
+        if not os.path.isfile(path):
+            continue
+        text = read_text(path)
+        if cjk_len(text) >= MIN_CJK:
+            scores.append((name, calibrated(model, [F.vector(text)])[0]))
+    return scores
+
+
+def eval_external(model, classic_dir, cred_dir, calib_dir, *, custom=()):
     rows = []
-    if classic_dir and os.path.isdir(classic_dir):
-        scores = []
-        for fn in sorted(os.listdir(classic_dir)):
-            if not fn.endswith(".md") or fn.upper().startswith("SOURCES"):
+    for key, folder, metadata, label in (
+        ("classic", classic_dir, "SOURCES", "公版人写文本（鲁迅/朱自清等，非训练域）"),
+        ("cred", cred_dir, None, "C-ReD 中文配对（学术/评论/作文，跨语料）"),
+        ("calib", calib_dir, "CALIB", "项目内 AI 校准样本（多文体）"),
+    ):
+        if not folder or not os.path.isdir(folder):
+            if key in custom:
+                raise ValueError("--%s 目录不存在：%s" % (key, folder))
+            continue
+        if key in custom:
+            label = "自定义语料（%s）" % key
+        if key == "cred":
+            pairs = _eval_scores(model, folder, lambda n: n.startswith(("human_", "ai_")))
+            hs = [s for n, s in pairs if n.startswith("human_")]
+            ais = [s for n, s in pairs if n.startswith("ai_")]
+            if not hs or not ais:
+                if key in custom:
+                    raise ValueError("--cred 需要 human_ 和 ai_ 两类有效样本")
                 continue
-            t = read_text(os.path.join(classic_dir, fn))
-            if cjk_len(t) < MIN_CJK:
-                continue
-            scores.append((fn, calibrated(model, [F.vector(t)])[0]))
-        if scores:
-            mean = sum(s for _, s in scores) / len(scores)
-            flagged = [n for n, s in scores if s >= 0.5]
-            rows.append({
-                "set": "公版人写文本（鲁迅/朱自清等，非训练域）",
-                "n": len(scores),
-                "mean_score": round(mean, 3),
-                "flagged_at_0.5": flagged,
-            })
-    if cred_dir and os.path.isdir(cred_dir):
-        human_files = sorted(f for f in os.listdir(cred_dir) if f.startswith("human_"))
-        ai_files = sorted(f for f in os.listdir(cred_dir) if f.startswith("ai_"))
-        hs = [calibrated(model, [F.vector(read_text(os.path.join(cred_dir, f)))])[0]
-              for f in human_files if cjk_len(read_text(os.path.join(cred_dir, f))) >= MIN_CJK]
-        as_ = [calibrated(model, [F.vector(read_text(os.path.join(cred_dir, f)))])[0]
-               for f in ai_files if cjk_len(read_text(os.path.join(cred_dir, f))) >= MIN_CJK]
-        if hs and as_:
-            y = [0] * len(hs) + [1] * len(as_)
-            rows.append({
-                "set": "C-ReD 中文配对（学术/评论/作文，跨语料）",
-                "n": len(hs) + len(as_),
-                "human_n": len(hs),
-                "ai_n": len(as_),
-                "auc": round(auc(y, hs + as_), 4),
-            })
-    if calib_dir and os.path.isdir(calib_dir):
-        scores = []
-        for fn in sorted(os.listdir(calib_dir)):
-            if fn.endswith(".md") and not fn.upper().startswith("CALIB"):
-                t = read_text(os.path.join(calib_dir, fn))
-                if cjk_len(t) >= MIN_CJK:
-                    scores.append((fn, calibrated(model, [F.vector(t)])[0]))
-        if scores:
-            rows.append({
-                "set": "项目内 AI 校准样本（多文体）",
-                "n": len(scores),
-                "mean_score": round(sum(s for _, s in scores) / len(scores), 3),
-                "min_score": round(min(s for _, s in scores), 3),
-            })
+            rows.append({"set": label, "n": len(pairs), "human_n": len(hs), "ai_n": len(ais),
+                         "auc": round(auc([0] * len(hs) + [1] * len(ais), hs + ais), 4)})
+            continue
+        scores = _eval_scores(model, folder, lambda n, marker=metadata:
+                              n.endswith(".md") and not n.upper().startswith(marker))
+        if not scores:
+            if key in custom:
+                raise ValueError("--%s 目录没有有效的 Markdown 样本" % key)
+            continue
+        row = {"set": label, "n": len(scores),
+               "mean_score": round(sum(s for _, s in scores) / len(scores), 3)}
+        if key == "classic":
+            row["flagged_at_0.5"] = [n for n, s in scores if s >= 0.5]
+        else:
+            row["min_score"] = round(min(s for _, s in scores), 3)
+        rows.append(row)
     return rows
 
-
-# ---------------------------------------------------------------- CLI
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description="可校准的 AI 参与度参考评分")
@@ -668,9 +656,9 @@ def main(argv=None):
 
     e = sub.add_parser("eval", help="在项目内外部集上评估")
     e.add_argument("--model", default=os.path.join(ROOT, "models", "zh_hc3_logreg_v1.json"))
-    e.add_argument("--classic", default=os.path.join(ROOT, "tests", "corpus_classic"))
-    e.add_argument("--cred", default=os.path.join(ROOT, "tests", "corpus_cred"))
-    e.add_argument("--calib", default=os.path.join(ROOT, "tests", "corpus_ai_calib"))
+    e.add_argument("--classic")
+    e.add_argument("--cred")
+    e.add_argument("--calib")
 
     sub.add_parser("explain", help="打印特征清单")
 
@@ -693,35 +681,41 @@ def main(argv=None):
     model = load_model(args.model)
 
     if args.cmd == "eval":
-        rows = eval_external(model, args.classic, args.cred, args.calib)
+        defaults = {"classic": "corpus_classic", "cred": "corpus_cred", "calib": "corpus_ai_calib"}
+        custom = {key for key in defaults if getattr(args, key) is not None}
+        folders = {key + "_dir": getattr(args, key) if key in custom else os.path.join(ROOT, "corpora", folder)
+                   for key, folder in defaults.items()}
+        try:
+            rows = eval_external(model, **folders, custom=custom)
+        except (OSError, ValueError) as exc:
+            e.error(str(exc))
+        if not rows:
+            e.error("没有符合评估要求的语料")
         print("外部集评估（模型 %s）" % model["model_name"])
         for r in rows:
             print(" - %s" % json.dumps(r, ensure_ascii=False))
         print("注意：这些数字只说明该模型在这些文件上的表现，不构成通用能力证明。")
         return 0
 
-    if args.cmd == "predict":
-        results = []
-        for path in args.paths:
-            if os.path.isdir(path):
-                for fn in sorted(os.listdir(path)):
-                    if fn.endswith((".md", ".txt")):
-                        full = os.path.join(path, fn)
-                        results.append((full, predict_text(model, read_text(full), args.genre)))
-            else:
-                results.append((path, predict_text(model, read_text(path), args.genre)))
-        if args.json:
-            print(json.dumps({
-                "model": model["model_name"],
-                "results": [{"path": p, "result": r} for p, r in results],
-            }, ensure_ascii=False, indent=2))
+    results = []
+    for path in args.paths:
+        if os.path.isdir(path):
+            for fn in sorted(os.listdir(path)):
+                if fn.endswith((".md", ".txt")):
+                    full = os.path.join(path, fn)
+                    results.append((full, predict_text(model, read_text(full), args.genre)))
         else:
-            for path, res in results:
-                print("\n== %s" % path)
-                print(format_report(res))
-        return 0
-
-    return 2
+            results.append((path, predict_text(model, read_text(path), args.genre)))
+    if args.json:
+        print(json.dumps({
+            "model": model["model_name"],
+            "results": [{"path": p, "result": r} for p, r in results],
+        }, ensure_ascii=False, indent=2))
+    else:
+        for path, res in results:
+            print("\n== %s" % path)
+            print(format_report(res))
+    return 0
 
 
 if __name__ == "__main__":

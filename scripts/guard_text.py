@@ -35,10 +35,6 @@ ID_RE = re.compile(r"<[^>\n]*\bid\s*=\s*[\"']([^\"']+)[\"'][^>\n]*>", re.I)
 ORDERED_RE = re.compile(r"^[ \t]*(\d+)[.)][ \t]+(.+?)[ \t]*$")
 
 
-def _line_of(text, pos):
-    return text.count("\n", 0, pos) + 1
-
-
 def _blank_spans(text, spans):
     """用空格遮罩区间，保留换行，避免代码内容被后续结构正则误抽。"""
     chars = list(text)
@@ -58,13 +54,11 @@ def _link_target(raw):
     if raw.startswith("<") and ">" in raw:
         raw = raw[1:raw.index(">")]
     else:
-        raw = re.split(r"[ \t]+[\"']", raw, 1)[0]
+        raw = re.split(r"[ \t]+[\"']", raw, maxsplit=1)[0]
     return raw.strip()
 
 
-def _link_bindings(masked, original, line_at=None):
-    if line_at is None:
-        line_at = lambda pos: _line_of(masked, pos)
+def _link_bindings(masked, original, line_at):
     definitions, definition_starts = {}, set()
     for m in re.finditer(r'^[ \t]{0,3}\[([^\]\n]+)\]:[ \t]*(\S+)', masked, re.M):
         definitions.setdefault(_normalize_space(original[m.start(1):m.end(1)]).casefold(), _link_target(m.group(2)))
@@ -96,13 +90,12 @@ def _yaml_keys(raw):
     return keys
 
 
-def _table_cells(line, syntax=None):
+def _table_cells(line, syntax):
     """Split unescaped structural pipes, then recover original cell text.
 
     The syntax mask hides inline-code pipes; escaped pipes remain cell content.
     Both strings have identical positions. Optional edge pipes are not cells.
     """
-    syntax = line if syntax is None else syntax
     pipes, slashes = [], 0
     for index, char in enumerate(syntax):
         if char == '|' and slashes % 2 == 0:
@@ -122,11 +115,11 @@ def _table_block_boundary(line):
                 or re.fullmatch(r'[ \t]{0,3}(?:\*[ \t]*){3,}|[ \t]{0,3}(?:_[ \t]*){3,}|[ \t]{0,3}(?:-[ \t]*){3,}', line))
 
 
-def _tables(source, syntax=None):
+def _tables(source, syntax):
     # A header + delimiter row, not merely a line containing pipes, starts a
     # table. Recover inline code from source after using syntax for boundaries.
     lines = source.split('\n')
-    masks = (source if syntax is None else syntax).split('\n')
+    masks = syntax.split('\n')
     out, i = [], 0
     while i + 1 < len(lines):
         # Ordinary raw HTML blocks do not enable Markdown tables until the block
@@ -150,7 +143,6 @@ def _tables(source, syntax=None):
         delimiter = _table_cells(lines[i + 1], masks[i + 1])
         if (not lines[i].strip() or _table_block_boundary(masks[i]) or re.match(r'^(?: {4}| {0,3}\t)', lines[i])
                 or re.match(r'^(?: {4}| {0,3}\t)', lines[i + 1])
-                or not ('|' in masks[i] or '|' in masks[i + 1])
                 or not header or len(header) != len(delimiter)
                 or not all(re.fullmatch(r':?-+:?', cell) for cell in delimiter)):
             i += 1
@@ -184,11 +176,7 @@ def _ordered_lists(masked):
             m = ORDERED_RE.match(lines[i])
             if not m:
                 break
-            items.append({
-                "number": int(m.group(1)),
-                "text": _normalize_space(m.group(2)),
-                "line": i + 1,
-            })
+            items.append(_normalize_space(m.group(2)))
             i += 1
         out.append({"line": start + 1, "items": items})
     return out
@@ -199,7 +187,7 @@ def _extract(text):
     # the full prefix again for every heading/link/code/ID in structured long docs.
     newlines = [i for i, char in enumerate(text) if char == '\n']
     line_at = lambda pos: bisect_left(newlines, pos) + 1
-    frontmatter = {"status": "absent", "raw": None, "keys": {}, "line": 1}
+    frontmatter = {"status": "absent", "raw": None, "keys": {}}
     spans = []
     match = FRONTMATTER_RE.match(text)
     if match:
@@ -208,11 +196,10 @@ def _extract(text):
             "status": "present",
             "raw": raw,
             "keys": _yaml_keys(raw),
-            "line": 1,
         }
         spans.append((0, match.end()))
     elif text.startswith("---\n"):
-        frontmatter = {"status": "unclosed", "raw": None, "keys": {}, "line": 1}
+        frontmatter = {"status": "unclosed", "raw": None, "keys": {}}
 
     code_blocks = []
     for start, stop, info, body in lint.fenced_blocks(text):
@@ -390,7 +377,7 @@ def _compare_headings(before, after):
         soft.append({
             "kind": "heading_order",
             "detail": "标题顺序变化（标题仍存在，未丢失）",
-            "line_before": before[0]["line"] if before else None,
+            "line_before": before[0]["line"],
         })
         payload["reordered"] = [h["text"] for h in before]
     for index, heading in enumerate(after):
@@ -440,8 +427,8 @@ def _compare_tables(before, after):
     for old_index, new_index in sorted(pairs):
         index = old_index
         old, new = before[old_index], after[new_index]
-        old_cols = len(old["rows"][0]) if old["rows"] else 0
-        new_cols = len(new["rows"][0]) if new["rows"] else 0
+        old_cols = len(old["rows"][0])
+        new_cols = len(new["rows"][0])
         status = "ok"
         if old_cols != new_cols:
             status = "columns_changed"
@@ -524,11 +511,8 @@ def _compare_ordered(before, after):
                     index + 1, len(new["items"]) - len(old["items"])),
                 "line_after": new["line"],
             })
-        old_texts = [item["text"] for item in old["items"]]
-        new_texts = [item["text"] for item in new["items"]]
-        if len(old_texts) == len(new_texts) and old_texts != new_texts:
-            if status == "ok":
-                status = "text_changed"
+        if len(old["items"]) == len(new["items"]) and old["items"] != new["items"]:
+            status = "text_changed"
             soft.append({
                 "kind": "ordered_list_text",
                 "detail": "第 %d 个有序列表条目文本变化（条目数未变）" % (index + 1),
@@ -786,7 +770,7 @@ def main(argv=None):
     if args.allow:
         try:
             rules = load_allow(args.allow)
-        except (OSError, ValueError, json.JSONDecodeError) as exc:
+        except (OSError, ValueError) as exc:
             print("无法读取 allow 文件: %s" % exc, file=sys.stderr)
             return 2
 

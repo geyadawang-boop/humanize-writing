@@ -4,7 +4,7 @@
 
 | 项目 | 说明 |
 |---|---|
-| 当前版本 | v0.60.15（程序与 lint 规则集 0.46） |
+| 当前版本 | v0.60.16（程序与 lint 规则集 0.46） |
 | 文档语言 | 简体中文 |
 | 运行依赖 | Python 3.8+，仅标准库，无需安装第三方包 |
 | 许可证 | [Apache-2.0](LICENSE) |
@@ -71,13 +71,13 @@ Claude Code（macOS/Linux）: ~/.claude/skills/humanize-writing
 
 Trae 或其他支持 `SKILL.md` 的环境放入各自的 skills 目录即可。技能以自身根目录定位脚本，不依赖当前工作目录。
 
-还可以先做本地打包再复制：`npm pack` 生成 `humanize-writing-0.60.15.tgz`，解包后顶层目录实际为 `package/`；把它重命名为 `humanize-writing` 再复制到 skills 目录，使最终路径是 `skills/humanize-writing/SKILL.md`（不是多嵌套一层 `package/`）。包内 `tests/corpus_cred/` 仅含 `SOURCES.md`、`MANIFEST.md` 两份来源资料，不含未许可样本。
+还可以先做本地打包再复制：`npm pack` 生成 `humanize-writing-0.60.16.tgz`，解包后顶层目录实际为 `package/`；把它重命名为 `humanize-writing` 再复制到 skills 目录，使最终路径是 `skills/humanize-writing/SKILL.md`（不是多嵌套一层 `package/`）。包内 `corpora/corpus_cred/` 仅含 `SOURCES.md`、`MANIFEST.md` 两份来源资料，不含未许可样本。
 
-**2. 验证安装**
+**2. 确认脚本可用**
 
 ```bash
-python -B tests/selftest.py
-python -B -m unittest discover -s tests -p "test_*.py"
+python -B scripts/ai_smell_lint.py --help
+python -B scripts/ai_rate.py explain
 ```
 
 **3. 直接对话触发**
@@ -182,20 +182,19 @@ humanize-writing/
 │   ├── project-workflow.md  # 项目状态、工具与检查证据
 │   └── ...
 ├── templates/               # 13 份项目模板（见 templates/README.md）
-├── corpora/                 # 5203 对 HC3-Chinese 同题语料 + manifest（CC BY-SA 4.0）
+├── corpora/                 # HC3 同题语料、来源清单及模型评估用文本
 ├── models/                  # 31 特征逻辑回归 + Platt 校准模型（12 KB JSON）
-├── scripts/                 # 9 个仅用标准库的 Python 脚本 + 1 个 Node 安装器
-│   ├── writing_project.py   # 11 个子命令的项目记录器
-│   ├── ledger_check.py      # 6 组台账检查
-│   ├── ai_smell_lint.py     # 静态写作线索扫描
-│   ├── compare_report.py    # 改前改后对比报告
-│   ├── guard_text.py        # 受保护内容机械比对（代码/链接/标题/表格/ID）
-│   ├── features.py          # 31 个可解释写作特征
-│   ├── ai_rate.py           # 校准参考分：train / eval / predict / explain
-│   ├── corpus_build.py      # 语料下载、清洗、切分与 manifest 校验
-│   ├── evidence_measure.py  # 在冻结语料上测量规则与特征的区分力
-│   └── install.mjs          # npx 安装器（复制技能文件，不改配置）
-└── tests/                   # 单元测试 + 真实任务评测集 + selftest + 冻结语料
+└── scripts/                 # 9 个仅用标准库的 Python 脚本 + 1 个 Node 安装器
+    ├── writing_project.py   # 11 个子命令的项目记录器
+    ├── ledger_check.py      # 6 组台账检查
+    ├── ai_smell_lint.py     # 静态写作线索扫描
+    ├── compare_report.py    # 改前改后对比报告
+    ├── guard_text.py        # 受保护内容机械比对（代码/链接/标题/表格/ID）
+    ├── features.py          # 31 个可解释写作特征
+    ├── ai_rate.py           # 校准参考分：train / eval / predict / explain
+    ├── corpus_build.py      # 语料下载、清洗、切分与 manifest 校验
+    ├── evidence_measure.py  # 在冻结语料上测量规则与特征的区分力
+    └── install.mjs          # npx 安装器（复制技能文件，不改配置）
 ```
 
 ## 命令行工具
@@ -232,7 +231,6 @@ python -B scripts/writing_project.py complete <项目目录>
 ```bash
 python -B scripts/ledger_check.py <项目目录> --current-chapter 12 --current-volume 1
 python -B scripts/ledger_check.py <项目目录> --current-chapter 30 --current-volume 1 --final
-python -B scripts/ledger_check.py --demo
 ```
 
 六组检查：伏笔兑现与唤醒、战力更新断档、大纲调整记录、已抛出疑问负担、已完成章情绪窗口、完结处置（`--final`）。阈值可用 `--short-gap`、`--mid-gap`、`--questions-hard` 等参数调整，属项目审计策略而非文学定律，详见 [模板说明](templates/README.md)。
@@ -286,7 +284,7 @@ python -B scripts/ai_smell_lint.py -              # 从 stdin 读取
 - `--candidates`：段间衔接接口、结论提示冒号、同义重命名、等长三连四类语义候选。只给位置与原文，须按判据逐条判读；候选本身不是问题，也不构成改写理由。
 - `--all`：输出全部规则命中，含零权重观察项。
 
-**规则台账**：[references/rule-ledger.json](references/rule-ledger.json) 登记全部 41 条规则的标签、类型、权重、证据与可触发探针；`tests/test_rule_ledger.py` 逐条驱动探针，保证新增规则必须登记、观察行永远零权重、文体门控确实生效。
+**规则台账**：[references/rule-ledger.json](references/rule-ledger.json) 登记全部 41 条规则的标签、类型、权重与证据。新增规则须登记，观察项保持零权重。
 
 ### compare_report.py：改前改后对比
 
@@ -309,7 +307,7 @@ python -B scripts/compare_report.py 原稿.md 修订稿.md --format html --seman
 
 同一标签可能包含多种词项或多条证据。对 `[AI 词]`、`[英文 AI 词]` 的明确重复词项，只说明该词项是否仍触发对应规则，不断言字面从全文消失或原位置相同；其余项只显示相同规则说明或家族线索，无法配对就明确提示。人工 JSON 的 `candidate` 优先用完整候选行；历史短名称/片段仅在一条判读唯一对应一条候选时自动挂靠。通用标签、多对多、重复项和说明行不挂靠，报告保留原判读表并说明未配对原因。
 
-长稿基准可单独运行 `python -B tests/benchmark_compare_report.py`（不属于计时门槛测试）。同机同Python，在v0.60.12源码上复制同一基准脚本再运行即可对比：它使用非空叙述稿和有标题/链接/代码的结构稿，分别记录纯渲染及完整CLI的3次中位数与正文SHA256。开发机Windows/Python3.11中，12.4万字符结构稿MD渲染约229→83ms、完整CLI约735→586ms，HTML渲染237→78ms、完整CLI725→586ms；5.8万字符叙述稿渲染51→34ms，但完整CLI361→401ms，未获全流程提速。四份MD/HTML渲染正文均与旧版逐字节一致；这些是本机样本，不代表所有长稿都会更快。
+[历史长稿基准](https://github.com/geyadawang-boop/humanize-writing/tree/v0.60.15/review-evidence/v0.60.14)保留了样本、运行环境和耗时，实际速度取决于稿件及运行条件。
 
 ### guard_text.py：受保护内容比对
 
@@ -346,12 +344,16 @@ python -B scripts/ai_rate.py explain
 
 指标、校准表、失败边界与禁用场景见 [校准报告](references/calibration-report.md)；特征清单与证据编号见 `ai_rate.py explain`。
 
+评估时可以用 `--classic`、`--calib` 或 `--cred` 替换相应数据目录。前两项读取 Markdown，第三项需要带 `human_` 和 `ai_` 前缀的两类文件。指定的目录缺失或没有合格样本时命令返回 2。
+
 ### corpus_build.py 与 evidence_measure.py：复现
 
 ```bash
 python -B scripts/corpus_build.py --download
 python -B scripts/evidence_measure.py
 ```
+
+使用 `--out <目录>` 时，配对文件和清单都写入指定目录，清单路径相对该目录。默认输出到项目的 `corpora/`，保留从项目根目录解析路径的格式。
 
 `corpus_build.py` 下载 HC3-Chinese、清洗成同题配对、按 `sha256(id)` 切成 train/cal/test 并写 manifest 校验和；`evidence_measure.py` 在冻结语料上测量 31 个特征的 δ=2·AUC−1 与 41 条规则的命中率差，输出 [feature-evidence.json](references/feature-evidence.json) 与 [rule-measurements.json](references/rule-measurements.json)。`--update-ledger` 只登记实测值，不改权重、不升规则集版本。语料来源、许可与未随包数据集见 [语料清单](references/corpus-manifest.md)。
 
@@ -374,14 +376,12 @@ python -B scripts/evidence_measure.py
 
 | 项目 | 现状 |
 |---|---|
-| 自动化测试 | 381 项 unittest 无失败（本机5项可选C-ReD测试跳过；平台专用测试按环境运行）；`selftest.py` RC=0 |
-| 语义评测 | `tests/eval/`：26 条路由用例、7 组改稿盲评、20 条语义保真探针、3 条长篇续写漂移、1 个文件模式注入样例；需另起模型会话按协议运行 |
+| 维护验证 | 自动化回归和匿名评阅在仓库外执行。[历史盲评记录](https://github.com/geyadawang-boop/humanize-writing/tree/v0.60.15/review-evidence/v0.60.15)按版本归档 |
 | 结构审计 | 全部文件 UTF-8 / LF；本地链接可达；84 篇 references 均有加载入口 |
-| 规则台账 | 41 条（加权 16 / 观察 15 / 状态 10），探针逐条驱动；10 条附 HC3 实测登记 |
+| 规则台账 | 41 条（加权 16 / 观察 15 / 状态 10）；10 条附 HC3 实测登记 |
 | 参考分模型 | 31 特征逻辑回归；3667 / 823 / 713 对切分；test AUC 0.9243（CI 0.9124–0.9376）、EER 0.1613、Brier 0.1088 |
-| 冻结语料 | 7 套（含 6 套配对集与随包 HC3 5203 对），方向测试锁定权重 |
+| 评估数据 | HC3-Chinese 5203 对，另附公版文本 11 篇和校准样本 7 篇。许可与适用范围见[语料清单](references/corpus-manifest.md) |
 | 端到端 | `init` → 写章 → `lint` → 改写 → `compare_report` / `guard_text` → `checkpoint` → `check` |
-| 三副本 | Desktop / `.trae-cn` / `.claude` 逐文件 SHA256 一致 |
 
 应同时看正例与反例：空模板拒绝、计划内伏笔不误报、战力逐行判级、正文或台账改动后评阅失效、小说与剧本的完整微型示例，以及真实请求的路由行为。
 
@@ -417,7 +417,7 @@ python -B scripts/evidence_measure.py
 
 ## 维护原则
 
-1. **定向维护**：只改有明确问题的文档或程序，不做无证据的“全面升级”。
+1. **定向维护**：只改有明确问题的文档或程序，不做无证据的“全面升级”。 测试、基准脚本和评审中间文件留在仓库外。提交前清除失效入口和无调用的内部代码。
 2. **文档与程序分开留证**：文档修改、试用记录、程序回归各自说明范围，互不冒认。
 3. **不追分**：不为了压低分数调整阈值、不为了让检查变绿放宽口径。
 
@@ -427,4 +427,4 @@ python -B scripts/evidence_measure.py
 
 技能代码与文档：[Apache License 2.0](LICENSE)。
 
-随包语料 `corpora/pairs/` 来自 HC3-Chinese，按 **CC BY-SA 4.0** 分发，署名、修改声明与同许可要求见 [NOTICE](NOTICE)；`tests/corpus_cred/` 的上游未声明许可证，因此样本不进入 git 与 npm 包，只保留来源登记，需要时按 `tests/corpus_cred/SOURCES.md` 在本机重建。`models/` 为在本项目冻结语料上训练的权重，不含语料原文。
+随包语料 `corpora/pairs/` 来自 HC3-Chinese，按 **CC BY-SA 4.0** 分发，署名、修改声明与同许可要求见 [NOTICE](NOTICE)；`corpora/corpus_cred/` 的上游未声明许可证，因此样本不进入 git 与 npm 包，只保留来源登记，可通过 `ai_rate.py eval --cred <目录>` 指定本地数据。`models/` 为在本项目冻结语料上训练的权重，不含语料原文。

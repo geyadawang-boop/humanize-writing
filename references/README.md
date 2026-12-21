@@ -6,7 +6,7 @@
 
 | 文档 | 用途 |
 |---|---|
-| [rule-ledger.json](rule-ledger.json) | 规则台账：41 条规则的标签、类型、权重、证据与可触发探针；`tests/test_rule_ledger.py` 逐条校验 |
+| [rule-ledger.json](rule-ledger.json) | 规则台账：41 条规则的标签、类型、权重与证据 |
 | [routing.md](routing.md) | 唯一任务分派入口：操作 → 作品 → 阶段 → 症状；旧 A–I 模式仅作兼容别名 |
 | [genre-router.md](genre-router.md) | 文体适配：用途、媒介与语域决定技法强度 |
 | [quick-reference.md](quick-reference.md) | 26 个检查点速查，改稿时照单核对 |
@@ -115,8 +115,8 @@
 
 | 文件 | 用途 |
 |---|---|
-| [rule-ledger.json](rule-ledger.json) | 41 条规则的标签、类型、权重、证据与实测登记；`tests/test_rule_ledger.py` 逐条校验 |
-| [evidence-index.json](evidence-index.json) | 每条规则的证据编号、判断理由与 `measured_v060`；`tests/test_evidence_index.py` 守覆盖 |
+| [rule-ledger.json](rule-ledger.json) | 41 条规则的标签、类型、权重、证据与实测登记 |
+| [evidence-index.json](evidence-index.json) | 每条规则的证据编号、判断理由与 `measured_v060` |
 | [feature-evidence.json](feature-evidence.json) | 31 个特征的人类/AI 中位数、δ、AUC 与分域差异 |
 | [rule-measurements.json](rule-measurements.json) | 规则在 5203 对语料上的触发率与差值（百分点） |
 

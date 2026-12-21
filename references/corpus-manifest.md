@@ -45,20 +45,19 @@
 
 ---
 
-## 2. 项目内既有冻结语料（`tests/`）
+## 2. 评估数据
 
-这些是仓库原有的回归/校准集，v0.60 未改动内容，仍由原有测试驱动。
+`scripts/ai_rate.py eval` 从下列目录读取样本。可用 `--classic`、`--calib` 和 `--cred` 指定外部目录。
 
-| 目录 | 文件数 | 体量 | 内容 | 许可/来源 | 用途 |
-|---|---|---|---|---|---|
-| `tests/corpus/` | 5 | 60 KB | 鲁迅《孔乙己》、闻一多《最后一次的讲演》、梁启超家书、最高法公报裁判文书 | 公版作品 / 官方公开文书；逐篇 URL 见 `tests/corpus/SOURCES.md` | lint 设计样本 |
-| `tests/corpus_hc3/` | 61 | 252 KB | HC3-Chinese 抽样（法律、百科等，人写 + ChatGPT） | CC BY-SA 4.0；`tests/corpus_hc3/SOURCES.md` 登记 sha256 | 跨来源回归与盲测 |
-| `tests/corpus_cred/` | 360（本地生成） | 1.5 MB | C-ReD 抽样（作文、影评、论文；9 个模型 + 人写） | **上游未声明许可证**；样本不随仓库/包分发，见第 4 节 | 跨语料评估（本地研究用途） |
-| `tests/corpus_classic/` | 12 | 72 KB | 鲁迅、朱自清等 11 篇公版散文/小说/演讲/诏书 | 公版；逐篇 URL 与繁简转换说明见 `SOURCES.md` | 人写误报测试 |
-| `tests/corpus_ai_calib/` | 8 | 40 KB | 独立会话生成的 7 篇多文体 AI 样本 | 本项目生成；协议见 `CALIB.md` | 校准（允许调参） |
-| `tests/samples/` | 5 | 36 KB | 合成正反例 | 本项目生成 | 单元测试 |
+| 目录 | 内容 | 用途 |
+|---|---|---|
+| [corpora/corpus_classic](../corpora/corpus_classic/SOURCES.md) | 11 篇公版作品及出处 | 观察分布外误报 |
+| [corpora/corpus_ai_calib](../corpora/corpus_ai_calib/CALIB.md) | 7 篇独立会话生成的样本及登记 | 校准与评估 |
+| [corpora/corpus_cred](../corpora/corpus_cred/SOURCES.md) | 仅来源和抽样清单 | 可选跨语料评估 |
 
-`tests/corpus_classic` 的取得方式需要说明：正文经一份用户提供的资料报告转引 `zh.wikisource.org`，再由 OpenCC（opencc-python-reimplemented 0.1.7，t2s）统一转为简体；除繁转简外未改写正文。该目录的 11 篇中有 6 篇为节选（报告自带“篇幅限制省略”标注），逐篇边界见其 `SOURCES.md`。
+其他设计样本与当时的测量记录见[历史版本](https://github.com/geyadawang-boop/humanize-writing/tree/v0.60.15)。
+
+`corpora/corpus_classic` 的取得方式需要说明：正文经一份用户提供的资料报告转引 `zh.wikisource.org`，再由 OpenCC（opencc-python-reimplemented 0.1.7，t2s）统一转为简体；除繁转简外未改写正文。该目录的 11 篇中有 6 篇为节选（报告自带“篇幅限制省略”标注），逐篇边界见其 `SOURCES.md`。
 
 ---
 
@@ -66,7 +65,7 @@
 
 | 数据集 | 语言/规模 | 许可核查 | 未随包分发的原因 |
 |---|---|---|---|
-| **C-ReD** https://github.com/HeraldofLight/C-ReD | 中文，128,610 条（12,997 人写 / 115,613 AI），5 域，9 模型 | **未声明**：仓库根目录无 LICENSE 文件（`/LICENSE` 返回 404，2026-11-12 核）；论文为 ACL 2026 Findings | 许可不明，不能随包再分发；`tests/corpus_cred` 是本项目早期抽样，仅作本地研究对照 |
+| **C-ReD** https://github.com/HeraldofLight/C-ReD | 中文，128,610 条（12,997 人写 / 115,613 AI），5 域，9 模型 | **未声明**：仓库根目录无 LICENSE 文件（`/LICENSE` 返回 404，2026-11-12 核）；论文为 ACL 2026 Findings | 许可不明，不能随包再分发；`corpora/corpus_cred` 是本项目早期抽样，仅作本地研究对照 |
 | **M4 / M4GT-Bench** https://github.com/mbzuai-nlp/M4GT-Bench | 多语言、多生成器、多领域；数据在 Google Drive | 仓库根目录无 LICENSE（404）；论文 ACL 2024 | 无法通过脚本稳定拉取；许可未声明 |
 | **RAID** https://huggingface.co/datasets/liamdugan/raid | 英文，600 万+ 生成样本，11 模型 / 8 域 / 11 攻击 | **MIT**（HF `cardData.license`）；`train.csv` 约 11.7 GB | 体量过大；英文为主，与本技能中文场景不符 |
 | **HC3 全量（英文）** https://huggingface.co/datasets/Hello-SimpleAI/HC3 | 英/中，10K–100K | CC BY-SA 4.0 | 已用中文子集；英文全量对中文校准无直接增益 |
@@ -77,10 +76,10 @@
 
 ## 4. 已知问题（必须一起读）
 
-1. **C-ReD 的许可缺口（已处置）。** `tests/corpus_cred/` 来自 C-ReD；上游仓库没有 LICENSE。现在只保留 `SOURCES.md`、`MANIFEST.md` 作为来源登记，360 个样本（`human_*.md` / `ai_*.md`）已从 git 与 npm 包移除；需要时用 `tests/build_cred_corpus.py --repo <目录>` 在本机重建，依赖该语料的方向测试会自动 skip。
+1. **C-ReD 的许可缺口（已处置）。** `corpora/corpus_cred/` 来自 C-ReD；上游仓库没有 LICENSE。现在只保留 `SOURCES.md`、`MANIFEST.md` 作为来源登记，360 个样本（`human_*.md` / `ai_*.md`）已从 git 与 npm 包移除；可在取得使用授权后通过 `--cred` 指向本地目录。
 2. **HC3 的模型单一。** 随包语料的 AI 侧全部是 ChatGPT（2022 年），不覆盖 Qwen、DeepSeek、GLM 等中文模型；跨模型泛化**未验证**，校准报告已如实标注。
 3. **问答体偏差。** 语料是人类网络回答与 ChatGPT 回答，长度中位数约 170–184 字。小说、公文、学术、诗歌不在分布内。
-4. **公版文本的版本问题。** `tests/corpus_classic` 经二手报告转引并繁转简，可能与权威版本有异文；用于统计可以，用于引文校对不行。
+4. **公版文本的版本问题。** `corpora/corpus_classic` 经二手报告转引并繁转简，可能与权威版本有异文；用于统计可以，用于引文校对不行。
 5. **不能把“随包语料”当 benchmark。** 它经过筛选、截断与去重，规模也小于上游全量；指标只对本包成立。
 
 ---
@@ -90,18 +89,6 @@
 ```bash
 # 重建新语料（需 HC3-Chinese all.jsonl）
 python -B scripts/corpus_build.py --hc3 /path/to/all.jsonl
-
-# 校验文件完整性
-python -B - <<'PY'
-import hashlib, json
-m = json.load(open('corpora/manifest.json', encoding='utf-8'))
-for name, info in m['splits'].items():
-    h = hashlib.sha256(open(info['path'], 'rb').read()).hexdigest()
-    print(name, h == info['sha256'])
-PY
-
-# 重建 C-ReD 抽样（需自行取得上游数据，注意许可）
-python -B tests/build_cred_corpus.py --repo /path/to/C-ReD
 ```
 
-`corpora/manifest.json` 记录了上游 sha256、过滤器、域分布、切分规则与每个输出文件的校验和；`tests/test_corpus_manifest.py` 会在测试中校验这些值。
+可按名称比对文件的 SHA256 与 `corpora/manifest.json` 中的登记值。清单同时记录了上游文件摘要、过滤条件、域分布与切分规则。

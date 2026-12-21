@@ -11,7 +11,6 @@ import argparse
 import os
 import re
 import sys
-import tempfile
 import unicodedata
 
 SHORT_TERM_MAX_GAP = 15
@@ -237,7 +236,7 @@ class Report:
 
     @property
     def exit_code(self):
-        return 2 if self.warn else 1 if self.red else 0
+        return 2 if not self.complete else 1 if self.red else 0
 
     @property
     def complete(self):
@@ -636,11 +635,6 @@ def check_curve(rep, ledger, cur_ch=None, thresholds=None):
         rep.add('OK', 'C-CURVE', f'近 {window}章未命中高/低同区阈值：{tail}；不代表所有章节有起伏')
 
 
-def check_final(rep, ledger, cur_ch=None):
-    """Compatibility entry point; run_checks integrates final checking once."""
-    check_foreshadowing(rep, ledger, cur_ch, final=True)
-
-
 def run_checks(root, cur_ch=None, cur_vol=None, final=False, thresholds=None):
     """Return Report; callers can inspect red/yellow/ok/warn, complete, exit_code."""
     rep = Report()
@@ -665,55 +659,17 @@ def run_checks(root, cur_ch=None, cur_vol=None, final=False, thresholds=None):
     return rep
 
 
-def demo():
-    """Deliberately red fixture: API and CLI still return 1 when detection succeeds."""
-    with tempfile.TemporaryDirectory() as root:
-        os.makedirs(os.path.join(root, 'ledger'))
-        header = '| 伏笔ID | 内容 | 类型 | 周期 | 埋设章节 | 发酵记录 | 预计回收章节 | 重要性 | 状态 |\n'
-        separator = '|---|---|---|---|---|---|---|---|---|\n'
-        rows = ''.join(f'| F-{n} | 示例 | 剧情 | 中期 | 第{n}章 | 无 | 第30章 | ★ | 未发酵 |\n' for n in range(1, 7))
-        rows += '| F-7 | 长线 | 剧情 | 长期 | 第1章 | 第10章 | 第100章 | ★ | 发酵中 |\n'
-        files = {
-            'ledger/foreshadowing-ledger.md': header + separator + rows,
-            'ledger/power-ledger.md': '| 角色名 | 上次更新卷 |\n|---|---|\n| 甲 | 第1卷 |\n| 乙 | 第2卷 |\n',
-            'ledger/outline-changelog.md': '| 当前章数 | 调整方向 |\n|---|---|\n| 第40章 | 改支线 |\n',
-            'story-bible.md': '| 疑问 | 抛出章 | 状态 |\n|---|---|---|\n' +
-                ''.join(f'| Q{n} | 第{n}章 | 延迟 |\n' for n in range(1, 7)),
-            'ledger/chapter-progress.md': '| 章 | 情绪强度 |\n|---|---|\n' +
-                ''.join(f'| {n} | 9 |\n' for n in range(81, 85)),
-        }
-        for relative, content in files.items():
-            with open(os.path.join(root, relative), 'w', encoding='utf-8', newline='\n') as handle:
-                handle.write(content)
-        rep = run_checks(root, 84, 3, True)
-        rep.dump()
-        codes = ' '.join(rep.red + rep.yellow)
-        expected = ['F-HARD', 'F-RATIO', 'F-OVERDUE', 'F-FERMENT', 'P-STALE',
-                    'O-GAP', 'Q-HARD', 'C-HIGH', 'X-DANGLE']
-        missing = [code for code in expected if code not in codes]
-        if missing or rep.warn or rep.exit_code != 1:
-            print('DEMO FAIL', missing, rep.warn)
-            return 2
-        print('DEMO PASS：预设九类预警均命中；示例含红线，退出码按约定为 1')
-        return 1
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('project_root', nargs='?')
+    parser.add_argument('project_root')
     parser.add_argument('--current-chapter', type=int)
     parser.add_argument('--current-volume', type=int)
     parser.add_argument('--final', action='store_true', help='审计伏笔与疑问是否已有明确终态处置')
-    parser.add_argument('--demo', action='store_true')
     for key, default in DEFAULT_THRESHOLDS.items():
         parser.add_argument('--' + key.replace('_', '-'), dest=key,
                             type=float if key == 'overdue_ratio' else int,
                             help=f'可覆盖的项目审计阈值，默认 {default}')
     args = parser.parse_args()
-    if args.demo:
-        return demo()
-    if not args.project_root:
-        parser.error('需要 project_root 或 --demo')
     cfg = {key: getattr(args, key) for key in DEFAULT_THRESHOLDS if getattr(args, key) is not None}
     rep = run_checks(args.project_root, args.current_chapter, args.current_volume, args.final, cfg)
     rep.dump()

@@ -23,7 +23,6 @@ import { dirname, isAbsolute, join, relative, resolve, basename, posix, win32 } 
 import { fileURLToPath } from 'node:url';
 
 const ROOT = realpathSync(resolve(dirname(fileURLToPath(import.meta.url)), '..'));
-const SKIP = new Set(['.git', 'node_modules', '__pycache__', '.trae-cn', '.claude']);
 const MARKER = '.humanize-writing.json';
 const NAME = 'humanize-writing';
 
@@ -75,15 +74,22 @@ function isInside(parent, child) {
   return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
 }
 
-function listFiles(dir) {
-  const files = [];
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    if (SKIP.has(entry.name) || entry.name === MARKER) continue;
-    const full = join(dir, entry.name);
-    if (entry.isDirectory()) {
-      files.push(...listFiles(full));
-    } else if (entry.isFile() && !entry.name.endsWith('.pyc')) {
-      files.push(full);
+// Keep direct checkout installs aligned with the published file list.
+// Data entries use a single filename glob. Each executable is named explicitly.
+function packageFiles() {
+  const files = ['package.json'];
+  for (const entry of PACKAGE.files) {
+    const rel = registeredPath(entry);
+    const pattern = rel.match(/^(.+)\/\*(\.(?:md|json|jsonl))$/);
+    if (!pattern) {
+      files.push(rel);
+      continue;
+    }
+    const [, dir, suffix] = pattern;
+    for (const item of readdirSync(join(ROOT, dir), { withFileTypes: true })) {
+      if (item.isFile() && item.name.endsWith(suffix)) {
+        files.push(dir + '/' + item.name);
+      }
     }
   }
   return files;
@@ -150,13 +156,7 @@ function removeRegistered(dir, files) {
   }
 }
 
-function packageVersion() {
-  try {
-    return JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version || 'unknown';
-  } catch {
-    return 'unknown';
-  }
-}
+const PACKAGE = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
 
 const args = parseArgs(process.argv.slice(2));
 const target = canonicalPath(args.target);
@@ -194,7 +194,7 @@ try {
   }
   if (marker && !force) throw new Error('目标目录已是 humanize-writing 安装；更新请加 --force。');
   if (existsSync(join(target, MARKER)) && !marker) throw new Error('安装标识损坏，拒绝接管。');
-  const files = listFiles(ROOT).map((file) => relative(ROOT, file).split(/[\\/]/).join('/'));
+  const files = packageFiles();
   transaction = mkdtempSync(target + '.transaction-');
   const stage = join(transaction, 'stage');
   const backup = join(transaction, 'backup');
@@ -220,7 +220,7 @@ try {
     cpSync(join(ROOT, rel), dest, { errorOnExist: true, force: false });
   }
   writeFileSync(join(stage, MARKER),
-    JSON.stringify({ name: NAME, version: packageVersion(), files }, null, 2) + '\n', { flag: 'wx' });
+    JSON.stringify({ name: NAME, version: PACKAGE.version, files }, null, 2) + '\n', { flag: 'wx' });
   if (exists) { renameSync(target, backup); movedOld = true; }
   try {
     renameSync(stage, target);
@@ -231,7 +231,7 @@ try {
   }
   console.log('已安装到 ' + target);
   console.log('登记文件 ' + files.length + ' 个；其他文件未改动。');
-  console.log('验证：python -B "' + join(target, 'tests', 'selftest.py') + '"');
+  console.log('查看用法：python -B "' + join(target, 'scripts', 'ai_smell_lint.py') + '" --help');
 } catch (err) {
   console.error('安装失败：' + err.message);
   if (movedOld && !committed) console.error('旧安装保留在：' + join(transaction, 'backup') + '；请手动恢复。');
