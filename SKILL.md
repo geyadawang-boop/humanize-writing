@@ -15,7 +15,7 @@ metadata:
 
 | 当前任务 | 首读 | 接着做 |
 |---|---|---|
-| 改稿 / 说人话 / 文风提升 / 多稿选优 | [编辑流程](references/editing-workflow.md) | 按用途选规则，核对原意、读者动作与作者声音 |
+| 改稿 / 说人话 / 文风提升 / 多稿选优 | [编辑流程](references/editing-workflow.md) | 核对原意、动作归属与声音，删去无用的模仿痕迹 |
 | 解释AI检测报告 / 核验某平台评分变化 | [检测证据与资料要求](references/detection-principles.md) | 先核评分口径和前后报告；改稿另接编辑流程，本地分数不代替平台报告 |
 | 要一个“AI参与度”参考值 / 评估稿子偏离程度 | [校准报告](references/calibration-report.md) | 先看语料分布与失败边界；分布外不给分，分布内只报分数带与分窗IQR，不当作者判定，不换算外部分数 |
 | 只查不改 / 评阅已有稿 | [编辑流程](references/editing-workflow.md)的评阅分支 | 报位置、问题、影响与建议，不写回原稿 |
@@ -25,7 +25,7 @@ metadata:
 | 写一篇议论文 / 评论 / 驳论文 | [议论文工艺](references/argumentative-craft.md) | 先定争点层次（已一致的那层放弃），再决定材料、让步与收尾；反方必须真实存在 |
 | 期刊/会议论文 | [学术工艺](references/academic-craft.md) | 先核目标刊稿约与摘要模型；语言强度与证据是否闭合相配，稿约数字绑具体刊物 |
 | 研究生学位论文 / 开题 / 答辩 | [学位论文工艺](references/thesis-craft.md) | **先取本校现行稿约**（字数、章节、披露与检测口径），校规优先于本技能的通用默认 |
-| 新建或续写长篇小说 / 网文 | [小说全程流程](references/novel-workflow.md) + [项目执行](references/project-workflow.md) | 区分定长整书与滚动连载，读现有状态，计划—正文—检查—更新状态 |
+| 新建或续写长篇小说 / 网文 / 连续多章选段 | [小说全程流程](references/novel-workflow.md) + [项目执行](references/project-workflow.md) | 读现有状态，按约定写正文，倒查转折依据、动作和知情顺序，再更新状态 |
 | 电影 / 电视剧 / 短剧 / 话剧 / 广播剧 | [剧本全程流程](references/screenplay-workflow.md) | 先定媒介与交付格式；连续项目再读项目执行 |
 | 小说改剧本 / 剧本转小说 / 多种交付物 | [统一路由](references/routing.md)的改编分支 | 源作事实与目标媒介分别管理，逐项验收 |
 | 查知识覆盖、路由或整部创作能力 | [知识与能力地图](references/knowledge-map.md)；需要补料时读[资料补充与验证](references/material-intake.md) | 区分知识缺口、作品需求缺口与长篇验证缺口；只索取有明确用途的材料 |
