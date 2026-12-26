@@ -13,6 +13,7 @@ import hashlib
 import json
 import re
 import sys
+from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
@@ -320,6 +321,44 @@ def unit_record(state, uid):
     raise ProjectError(f'未知单元：{uid}')
 
 
+def file_key(path):
+    """Resolve hard links too. Missing planned chapters still have a path."""
+    try:
+        info = path.stat()
+    except FileNotFoundError:
+        return path
+    return (info.st_dev, info.st_ino) if info.st_ino else path
+
+
+def review_inputs(root, state, snap):
+    paths = {STATE_FILE, *snap['files']}
+    paths.update(u['file'] for u in state['retired_units'])
+    return {file_key(inside(root, name)) for name in paths}
+
+
+def show_impact(root, state, uid):
+    """Follow explicit references back to their readers without changing reviews."""
+    source = unit_record(state, uid)
+    readers = {}
+    for unit in state['units']:
+        for name in unit.get('depends_on', []):
+            readers.setdefault(file_key(inside(root, name)), []).append(unit)
+
+    print(f"改动起点 {uid}：{source['file']}")
+    pending = deque([(source, 0)])
+    seen = {uid}
+    while pending:
+        parent, depth = pending.popleft()
+        for unit in readers.get(file_key(inside(root, parent['file'])), []):
+            if unit['id'] in seen:
+                continue
+            seen.add(unit['id'])
+            pending.append((unit, depth + 1))
+            kind = '直接' if depth == 0 else '间接'
+            print(f"  {kind}：{parent['id']} → {unit['id']}  {unit['file']}  {unit['summary']}")
+    print(f"另有 {len(seen) - 1} 个单元建议回读。仅沿已登记的正文依赖追踪，不改变评阅状态。")
+
+
 def new_unit(state, sequence):
     prefix = {'chapter': 'CH', 'scene': 'SC', 'episode': 'EP'}[state['project']['unit_type']]
     uid = f'{prefix}{sequence:03d}'
@@ -372,7 +411,7 @@ def init_project(root, kind, format_name, units, title, unit_type=None):
     return state
 
 
-def review_errors(root, state, scope, snap):
+def review_errors(root, state, scope, snap, inputs=None):
     record = state['reviews'].get(scope)
     if not record:
         return [f'{scope} 没有评阅记录']
@@ -386,6 +425,8 @@ def review_errors(root, state, scope, snap):
     evidence = inside(root, record.get('evidence'))
     if not evidence.is_file():
         errors.append(f'{scope} 评阅证据缺失')
+    elif file_key(evidence) in (inputs if inputs is not None else review_inputs(root, state, snap)):
+        errors.append(f'{scope} 评阅证据与正文、台账、依赖或状态文件相同，请独立记录评阅')
     elif (digest_bytes(evidence.read_bytes()) != record.get('evidence_hash')
           or not has_content(read_text(root, record['evidence']))):
         errors.append(f'{scope} 评阅证据为空或已改变，请重新评阅')
@@ -588,6 +629,7 @@ def inspect_project(root, state, final=False, require_reviews=True):
     root = root.resolve()
     snap = snapshot(root, state)
     errors, structural, warnings = [], [], []
+    inputs = review_inputs(root, state, snap) if final and require_reviews else None
     checkpoint = state.get('checkpoint')
     if not isinstance(checkpoint, dict) or checkpoint.get('fingerprint') != snap['fingerprint']:
         errors.append('没有当前 checkpoint，或正文/计划/台账已改动；先同步后再评阅')
@@ -603,7 +645,7 @@ def inspect_project(root, state, final=False, require_reviews=True):
         if unit['status'] == 'planned':
             errors.append(f'{uid} 尚未记录为 drafted/revised')
         if final and require_reviews:
-            errors.extend(review_errors(root, state, uid, snap))
+            errors.extend(review_errors(root, state, uid, snap, inputs))
     active_paths = {str(inside(root, u['file'])).casefold() for u in state['units']}
     retired_paths = {str(inside(root, u['file'])).casefold() for u in state['retired_units']}
     manuscript = inside(root, 'manuscript')
@@ -648,7 +690,7 @@ def inspect_project(root, state, final=False, require_reviews=True):
         except (ValueError, OSError, KeyError, TypeError) as exc:
             structural.append(f'项目依赖检查失败：{exc}')
     if final and require_reviews:
-        errors.extend(review_errors(root, state, 'final', snap))
+        errors.extend(review_errors(root, state, 'final', snap, inputs))
     completion = state.get('completion')
     if state['stage'] == 'complete':
         current_seal = digest_json({'fingerprint': snap['fingerprint'], 'reviews': state['reviews']})
@@ -671,8 +713,8 @@ def record_review(root, state, scope, reviewer, evidence, verdict, source):
         raise ProjectError('评阅证据必须是项目内有内容的 UTF-8 文本')
     if digest_bytes(read_text(root, evidence).encode('utf-8')) == state['template_hashes'].get('quality-review.md'):
         raise ProjectError('未填写的评阅模板不能作通过证据')
-    if evidence in state['support_files'] or evidence in [u['file'] for u in state['units']] or evidence == STATE_FILE:
-        raise ProjectError('评阅证据须独立于被评阅的正文/台账/状态文件')
+    if file_key(path) in review_inputs(root, state, snap):
+        raise ProjectError('评阅证据须独立于被评阅的正文/台账/依赖/状态文件')
     if not text_value(reviewer):
         raise ProjectError('必须填写实际评阅者')
     if scope == 'final' and verdict == 'pass':
@@ -740,6 +782,9 @@ def parser():
     init.add_argument('--units', type=int, required=True)
     init.add_argument('--title', default='未命名作品')
     init.add_argument('--unit-type', choices=['chapter', 'scene', 'episode'])
+    impact = sub.add_parser('impact', help='列出显式依赖此单元正文、需要回读的直接与间接单元')
+    impact.add_argument('root', type=Path)
+    impact.add_argument('unit', help='起点单元 ID')
     for name in ('status', 'check', 'complete', 'checkpoint', 'reopen', 'pause', 'resume', 'resize', 'set-unit', 'review'):
         cmd = sub.add_parser(name)
         cmd.add_argument('root', type=Path)
@@ -774,6 +819,9 @@ def main(argv=None):
             return 0
         state = load_state(root)
         command = args.command
+        if command == 'impact':
+            show_impact(root, state, args.unit)
+            return 0
         if command in ('status', 'check', 'complete'):
             final = command == 'complete' or args.final or state['stage'] == 'complete'
             report = inspect_project(root, state, final=final)
