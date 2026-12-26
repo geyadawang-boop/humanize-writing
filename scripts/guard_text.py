@@ -5,6 +5,7 @@
     python -B scripts/guard_text.py 改前.md 改后.md
     python -B scripts/guard_text.py 改前.md 改后.md --json
     python -B scripts/guard_text.py 改前.md 改后.md --strict
+    python -B scripts/guard_text.py 改前.md 改后.md --edit-lines 5:8 --strict
     python -B scripts/guard_text.py 改前.md 改后.md --allow 允许例外.json
 
 比对 frontmatter、围栏代码、行内代码、链接目标、标题层级、表格结构、
@@ -609,10 +610,38 @@ def _marker_changes(before, after):
     return notes
 
 
-def compare(before_text, after_text):
+def _check_edit_lines(before, after, span):
+    """Compare untouched lines from their nearest end, even after a length change."""
+    if not re.fullmatch(r"[1-9][0-9]{0,8}:[1-9][0-9]{0,8}", span):
+        raise ValueError("--edit-lines 应为起行:止行，行号从 1 开始")
+    first, last = map(int, span.split(":"))
+    old = before.splitlines(keepends=True)
+    new = after.splitlines(keepends=True)
+    if not first <= last <= len(old):
+        raise ValueError("--edit-lines 范围无效，原稿共 %d 行" % len(old))
+
+    issues = []
+    for i in range(first - 1):
+        if i >= len(new) or old[i] != new[i]:
+            issues.append({"kind": "edit_scope", "line_before": i + 1,
+                           "detail": "授权区间之前的原文不匹配（从开头核对）"})
+            break
+    for offset in range(1, len(old) - last + 1):
+        # A repeated line cannot count toward both the prefix and the suffix.
+        if len(new) - offset < first - 1 or old[-offset] != new[-offset]:
+            issues.append({"kind": "edit_scope", "line_before": len(old) - offset + 1,
+                           "detail": "授权区间之后的原文不匹配（从末尾核对）"})
+            break
+    return issues
+
+
+def compare(before_text, after_text, edit_lines=None):
     before = _extract(before_text)
     after = _extract(after_text)
     hard, soft, added = [], _marker_changes(before["review_text"], after["review_text"]), []
+
+    if edit_lines is not None:
+        hard.extend(_check_edit_lines(before_text, after_text, edit_lines))
 
     part_hard, part_added, fm_payload = _compare_frontmatter(
         before["frontmatter"], after["frontmatter"])
@@ -796,7 +825,7 @@ def observation_text(item):
 def format_text(result):
     lines = []
     summary = result["summary"]
-    if not result["hard"] and not result["soft"] and not result["added"]:
+    if not result["hard"] and not result["soft"] and not result["added"] and not summary["allowed"]:
         lines.append("受保护内容：未发现丢失或结构改变。")
     else:
         head = "受保护内容：丢失/改变 %d 项、观察 %d 项、新增 %d 项" % (
@@ -806,6 +835,9 @@ def format_text(result):
         lines.append(head)
         for item in result["hard"]:
             lines.append("  [hard] %s 第 %s 行：%s" % (
+                item["kind"], item.get("line_before", "?"), _truncate(item["detail"])))
+        for item in result.get("allowed", []):
+            lines.append("  [allowed] %s 第 %s 行：%s" % (
                 item["kind"], item.get("line_before", "?"), _truncate(item["detail"])))
         for item in result["soft"]:
             lines.append("  [soft] %s %s" % (item["kind"], observation_text(item)))
@@ -831,7 +863,11 @@ def main(argv=None):
     ap.add_argument("--json", action="store_true", help="输出 JSON")
     ap.add_argument("--strict", action="store_true", help="存在未登记 hard 项时返回 1")
     ap.add_argument("--allow", help="允许例外 JSON：{\"allow\": [{\"kind\":…, \"value\":…, \"reason\":…}]}")
+    ap.add_argument("--edit-lines", metavar="START:END", action="append",
+                    help="只允许改原稿的一段连续行（含首尾，空行计入），区间外不一致列为 hard")
     args = ap.parse_args(argv)
+    if args.edit_lines and len(args.edit_lines) > 1:
+        ap.error("--edit-lines 只能指定一个区间")
 
     try:
         before_text = lint.read_text(args.before)
@@ -848,7 +884,13 @@ def main(argv=None):
             print("无法读取 allow 文件: %s" % exc, file=sys.stderr)
             return 2
 
-    result = compare(before_text, after_text)
+    try:
+        result = compare(before_text, after_text, args.edit_lines[0] if args.edit_lines else None)
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    if args.edit_lines:
+        result["note"] = "已核对原稿第 %s 行区间外的文本（统一换行符）。" % args.edit_lines[0] + result["note"]
     if rules:
         result["hard"], allowed = _apply_allow(result["hard"], rules)
         result["summary"]["hard"] = len(result["hard"])
