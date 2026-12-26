@@ -4,7 +4,7 @@
 
 | 项目 | 说明 |
 |---|---|
-| 当前版本 | v0.61.1（lint 规则集 0.47） |
+| 当前版本 | v0.61.2（lint 规则集 0.47） |
 | 文档语言 | 简体中文 |
 | 运行依赖 | Python 3.8+，仅标准库，无需安装第三方包 |
 | 许可证 | [Apache-2.0](LICENSE) |
@@ -50,6 +50,8 @@
 
 ## v0.61 的改稿用法
 
+要求保留个人声口时，优先参照作者亲改的句子和同一人物在相近场合的说法。[低干预润色](references/editing-workflow.md#先按授权决定动哪里)允许原样交回。只校错时不顺手整理标点、分行或口头停顿。
+
 续写连续章节时，先[倒查转折依据](references/novel-workflow.md#倒查转折依据)。暂时拿掉新增细节，看原有线索能否支撑结果，再核对物件与知情顺序。仿写时保留有用的停顿，检查新增句子是否只重复动作或让读者认错说话人。
 
 - 教程和日常回复先核对读者能否照做。论文区分观测值与推断。多稿选优先比较事实、条件和声音，见[编辑流程](references/editing-workflow.md)。
@@ -93,7 +95,7 @@ Claude Code（macOS/Linux）: ~/.claude/skills/humanize-writing
 
 Trae 或其他支持 `SKILL.md` 的环境放入各自的 skills 目录即可。技能以自身根目录定位脚本，不依赖当前工作目录。
 
-还可以先做本地打包再复制：`npm pack` 生成 `humanize-writing-0.61.1.tgz`，解包后顶层目录实际为 `package/`；把它重命名为 `humanize-writing` 再复制到 skills 目录，使最终路径是 `skills/humanize-writing/SKILL.md`（不是多嵌套一层 `package/`）。包内 `corpora/corpus_cred/` 仅含 `SOURCES.md`、`MANIFEST.md` 两份来源资料，不含未许可样本。
+还可以先做本地打包再复制：`npm pack` 生成 `humanize-writing-0.61.2.tgz`，解包后顶层目录实际为 `package/`；把它重命名为 `humanize-writing` 再复制到 skills 目录，使最终路径是 `skills/humanize-writing/SKILL.md`（不是多嵌套一层 `package/`）。包内 `corpora/corpus_cred/` 仅含 `SOURCES.md`、`MANIFEST.md` 两份来源资料，不含未许可样本。
 
 **2. 确认脚本可用**
 
@@ -339,8 +341,11 @@ python -B scripts/compare_report.py 原稿.md 修订稿.md --format html --seman
 ```bash
 python -B scripts/guard_text.py 原稿.md 修订稿.md
 python -B scripts/guard_text.py 原稿.md 修订稿.md --strict
+python -B scripts/guard_text.py 原稿.md 修订稿.md --edit-lines 5:8 --strict
 python -B scripts/guard_text.py 原稿.md 修订稿.md --json --allow 允许例外.json
 ```
+
+局部改稿用 `--edit-lines 5:8` 指定原稿第 5 至 8 行（含空行）。只接受一个连续区间，内部可以增删行。工具从两端逐行核对区间外的解码文本，统一换行符后比较，保留空格和末尾换行差异。两侧分别报告首处不匹配，记为 `edit_scope`，用 `--strict` 可拦截未登记的越界变化。它不校验区间内的改动意图，也不能判定相同文字来自哪一行。
 
 比对 frontmatter、围栏代码、行内代码、完整链接目标（含 `#fragment`、纯页内锚点、图片、引用定义与引用用途）与保留标签的目标对应关系（含引用式链接）、标题层级、表格列数与行数、有序列表条目数、显式 ID。默认报告式返回 0，`--strict` 存在未登记的 hard 项才返回 1；用户明确要求删除或改名时，用 `--allow` 登记原因。链接可整体重排或改标签；保留标签改指向、互换目标会报告 hard。标签全部改名时只能校验目标集合；机械正则并非完整 Markdown 解析器，复杂嵌套语法仍需人工复核。它只说明结构是否丢失或改变，不判断事实、语义与作者身份。
 
