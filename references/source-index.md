@@ -2420,7 +2420,7 @@
 
 ## www.ccs.neu.edu（1 条）
 
-1. http://www.ccs.neu.edu/home/alina/classes/Fall2024/Lecture19.pdf
+1. www.ccs.neu.edu 站内路径 home/alina/classes/Fall2024/Lecture19.pdf
 
 ## www.chazidian.com（1 条）
 

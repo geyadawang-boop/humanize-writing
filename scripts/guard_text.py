@@ -8,7 +8,7 @@
     python -B scripts/guard_text.py 改前.md 改后.md --allow 允许例外.json
 
 比对 frontmatter、围栏代码、行内代码、链接目标、标题层级、表格结构、
-有序列表条目数与显式 ID。只报告可机械识别的结构变化，不判断事实、
+有序列表条目数与显式 ID。另列否定、条件、时序和操作对象的用词差异，不判断事实、
 语义、文学质量或作者身份；未列出不等于未改动。
 
 默认报告式：即使有 hard 项也返回 0；--strict 时存在未登记的 hard 项
@@ -242,6 +242,7 @@ def _extract(text):
             link_targets.append({"value": target, "line": line_at(m.start())})
 
     return {
+        "review_text": re.sub(r"https?://[^\s<>，。！？；]+", " ", LINK_RE.sub("]", masked)),
         "frontmatter": frontmatter,
         "code_blocks": code_blocks,
         "inline_code": inline_code,
@@ -540,10 +541,74 @@ def _compare_ordered(before, after):
     return hard, soft, added, payload
 
 
+# Surface markers only. Compare changed lines after removing exact matches;
+# never infer a contradiction or require one-to-one paragraph alignment.
+_REVIEW_MARKERS = {
+    "polarity": ("否定", re.compile(
+        r"不得不|不(?:能|要|可|应|得|必|会|再|是|允许|支持|建议|适用|需要|超过|低于|高于|存在|同意|少于)"
+        r"|禁止|严禁|请勿|切勿|勿将|无需|无法|没有|尚未|未能|未发现|未见|并非|(?<![a-z])(?:not|never|cannot|no|without)\b", re.I | re.ASCII)),
+    "condition": ("条件与范围", re.compile(
+        r"仅限|仅当|只在|只能|只有|只要|除非|前提是|如果|至少|至多|最多|所有|每位|部分|平均|可能|"
+        r"\b(?:if|unless|only|all|some|may|must|average)\b", re.I | re.ASCII)),
+    "timing": ("时间顺序", re.compile(
+        r"此前|此后|[之以](?:前|后)|(?:完成|提交|安装|登录|付款|上传|确认|审核|启动|保存)[前后]"
+        r"|\b(?:before|after|until)\b", re.I | re.ASCII)),
+    "action": ("操作对象", re.compile(
+        r"(?:点击|单击|选择|按下|勾选|轻触|双击|操作|\b(?:click|select|press)\b)[\s\u3000\u00a0]*"
+        r"(?:[“「【\"‘]([^”」】\"’\n]{1,36})[”」】\"’]|(提交|重试|取消|保存|删除|确认|返回|下载|上传))",
+        re.I | re.ASCII)),
+}
+
+
+def _marker_changes(before, after):
+    left, right = before.splitlines(), after.splitlines()
+    if left == right:
+        return []
+
+    def changed(lines, other):
+        remaining = Counter(other)
+        for number, line in enumerate(lines, 1):
+            if remaining[line]:
+                remaining[line] -= 1
+            elif line.strip():
+                yield number, line
+
+    def occurrences(lines, pattern):
+        for number, line in lines:
+            for match in pattern.finditer(line):
+                yield (_normalize_space(match[match.lastindex or 0]), number)
+
+    old = list(changed(left, right))
+    new = list(changed(right, left))
+    notes = []
+    for kind, (label, pattern) in _REVIEW_MARKERS.items():
+        a = list(occurrences(old, pattern))
+        b = list(occurrences(new, pattern))
+        # Show the first different position in each sequence, including swaps
+        # where the set of words did not change. Do not pair unrelated lines.
+        i = 0
+        while i < min(len(a), len(b)) and a[i][0] == b[i][0]:
+            i += 1
+        if i == len(a) == len(b):
+            continue
+        item = {"kind": kind}
+        parts = []
+        for key, side, hits in (("line_before", "改前", a), ("line_after", "改后", b)):
+            if i < len(hits):
+                word, number = hits[i]
+                item[key] = number
+                parts.append("%s第 %d 行「%s」" % (side, number, word))
+            else:
+                parts.append(side + "无后续匹配")
+        item["detail"] = "%s用词首处差异，%s。请回看上下文。" % (label, "，".join(parts))
+        notes.append(item)
+    return notes
+
+
 def compare(before_text, after_text):
     before = _extract(before_text)
     after = _extract(after_text)
-    hard, soft, added = [], [], []
+    hard, soft, added = [], _marker_changes(before["review_text"], after["review_text"]), []
 
     part_hard, part_added, fm_payload = _compare_frontmatter(
         before["frontmatter"], after["frontmatter"])
@@ -688,7 +753,7 @@ def compare(before_text, after_text):
         "hard": hard,
         "soft": soft,
         "added": added,
-        "note": "只比对可机械识别的结构，不判断事实、语义与作者身份；未列出不等于未改动。",
+        "note": "只比对可识别的结构与部分用词，不判断事实、语义与作者身份；未列出不等于未改动。",
     }
 
 
@@ -718,6 +783,12 @@ def _truncate(value, limit=100):
     return value if len(value) <= limit else value[:limit] + "…"
 
 
+def observation_text(item):
+    if item["kind"] in _REVIEW_MARKERS:
+        return item["detail"]
+    return "第 %s 行：%s" % (item.get("line_before", "?"), item["detail"])
+
+
 def format_text(result):
     lines = []
     summary = result["summary"]
@@ -733,8 +804,7 @@ def format_text(result):
             lines.append("  [hard] %s 第 %s 行：%s" % (
                 item["kind"], item.get("line_before", "?"), _truncate(item["detail"])))
         for item in result["soft"]:
-            lines.append("  [soft] %s 第 %s 行：%s" % (
-                item["kind"], item.get("line_before", "?"), _truncate(item["detail"])))
+            lines.append("  [soft] %s %s" % (item["kind"], observation_text(item)))
         for item in result["added"]:
             lines.append("  [add]  %s 第 %s 行：%s" % (
                 item["kind"], item.get("line_after", "?"), _truncate(item["detail"])))

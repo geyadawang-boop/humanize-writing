@@ -6,6 +6,7 @@
     python scripts/compare_report.py 改前.md 改后.md --format html --out 报告.html
     python scripts/compare_report.py 改前.md 改后.md --genre academic --language zh
     python scripts/compare_report.py 改前.md 改后.md --semantic 判读.json
+    python scripts/compare_report.py 原稿.md 甲稿.md --variant 乙稿.md --variant 丙稿.md
 
 同一规则集分别评改前、改后两稿，输出一份对比报告：
     一、指标前后对比（分数、加权命中合计、条目数、字数、句数、段数、平均句长）
@@ -57,7 +58,10 @@ def profile(text, genre, language):
     count = lint.ascii_word_len if scope in ('en', 'ascii') else (
         (lambda value: lint.chinese_len(value) + lint.ascii_word_len(value)) if scope in ('mixed', 'mixed_unconfirmed')
         else lint.chinese_len)
-    source_sents = lint.sentences(body) if scope == 'zh' else re.split(r'[.!?。！？；;]+|\n\s*\n', body)
+    # Preserve internal periods in decimals, domains, initials and versions.
+    source_sents = lint.sentences(body) if scope == 'zh' else re.split(
+        r'[!?。！？；;…]+|\n\s*\n|(?<!\b[A-Za-z]\.[A-Za-z])(?<!\bMr)(?<!\bMs)(?<!\bDr)'
+        r'(?<!\bMrs)(?<!\.)\.+(?![A-Za-z0-9_./\\-])', body)
     lens = [count(value) for value in source_sents if count(value)]
     paras = lint.paragraphs(body) if scope == 'zh' else [p for p in lint.raw_paragraphs(body) if count(p)]
     weighted = [(w, m) for w, m in issues if w]
@@ -372,7 +376,34 @@ def protected_lead(result):
     return lead
 
 
-def build_md(before_text, after_text, before, after, name0, name1, semantic, title):
+def _version_rows(before_text, before, drafts, genre, language):
+    """One common baseline. No score-based ranking or shared verdicts."""
+    rows = []
+    for number, (name, text, stats, protected) in enumerate(drafts, 1):
+        if stats is None:
+            stats = profile(text, genre, language)
+            protected = protected_result(before_text, text)
+        summary = protected["summary"]
+        score = str(stats["score"]) if comparable(before, stats) else "不比较"
+        flags = list(dict.fromkeys(item["kind"] for item in protected["soft"]))
+        if protected["possibly_unrelated"]:
+            flags.append("相似度低")
+        rows.append((str(number), name, score, str(summary["hard"]),
+                     str(summary["soft"]), "、".join(flags) or "—"))
+    return rows
+
+
+VERSION_HEADERS = ("版本", "文件", "静态分", "结构改变", "观察数", "复核线索")
+VERSION_NOTE = ("各版均与同一原稿比较，按输入顺序列出。先核对事实、条件和作者声音，再看表达收益。"
+                "下方逐段对照与人工判读只对应版本 1。")
+
+
+def _md_literal(value):
+    return re.sub(r"([\\`*_{}\[\]()#|~])", r"\\\1",
+                  html.escape(" ".join(value.splitlines()), quote=False))
+
+
+def build_md(before_text, after_text, before, after, name0, name1, semantic, title, versions=None, protected=None):
     parts = []
     parts.append("# %s" % title)
     parts.append("")
@@ -384,6 +415,13 @@ def build_md(before_text, after_text, before, after, name0, name1, semantic, tit
     parts.append("**结论**：" + conclusion(before, after))
     parts.append("")
 
+    if versions:
+        parts.extend(["## 多稿对照", "", VERSION_NOTE, "",
+                      "| " + " | ".join(VERSION_HEADERS) + " |",
+                      "| " + " | ".join(["---"] * len(VERSION_HEADERS)) + " |"])
+        for row in versions:
+            parts.append("| " + " | ".join(map(_md_literal, row)) + " |")
+        parts.append("")
     parts.append("## 一、指标前后对比")
     parts.append("")
     parts.append("| 指标 | 改前 | 改后 | 变化 |")
@@ -458,7 +496,8 @@ def build_md(before_text, after_text, before, after, name0, name1, semantic, tit
 
     parts.append("## 五、受保护内容核对")
     parts.append("")
-    protected = protected_result(before_text, after_text)
+    if protected is None:
+        protected = protected_result(before_text, after_text)
     parts.append(protected_lead(protected))
     parts.append("")
     if protected["hard"]:
@@ -474,10 +513,9 @@ def build_md(before_text, after_text, before, after, name0, name1, semantic, tit
         parts.append("观察项（不阻断，需人工判断是否为有意改写）：")
         parts.append("")
         for item in protected["soft"]:
-            parts.append("- %s 第 %s 行：%s" % (
-                item["kind"], item.get("line_before", "?"), item["detail"]))
+            parts.append("- %s %s" % (item["kind"], _md_literal(guard.observation_text(item))))
         parts.append("")
-    parts.append("机械比对只覆盖可识别结构，不等于事实核读；新增内容不在此判定。")
+    parts.append("机械比对只覆盖可识别结构与部分用词，不等于事实核读；新增内容不在此判定。")
     parts.append("")
     return "\n".join(parts)
 
@@ -499,7 +537,7 @@ blockquote{margin:8px 0;padding:6px 12px;border-left:3px solid #d0d7de;color:#24
 """
 
 
-def build_html(before_text, after_text, before, after, name0, name1, semantic, title):
+def build_html(before_text, after_text, before, after, name0, name1, semantic, title, versions=None, protected=None):
     e = html.escape
     out = []
     out.append("<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">")
@@ -511,6 +549,13 @@ def build_html(before_text, after_text, before, after, name0, name1, semantic, t
                % (e(name0), e(name1), e(lint.RULESET_VERSION)))
     out.append("<p><strong>结论</strong>：%s</p>" % e(conclusion(before, after)))
 
+    if versions:
+        out.append("<h2>多稿对照</h2><p>%s</p><table><tr>" % e(VERSION_NOTE))
+        out.extend("<th>%s</th>" % e(value) for value in VERSION_HEADERS)
+        out.append("</tr>")
+        for row in versions:
+            out.append("<tr>" + "".join("<td>%s</td>" % e(value) for value in row) + "</tr>")
+        out.append("</table>")
     out.append("<h2>一、指标前后对比</h2><table><tr><th>指标</th><th>改前</th><th>改后</th><th>变化</th></tr>")
     for label, old, new, delta, digits in metric_rows(before, after):
         change = metric_change(delta, digits)
@@ -571,7 +616,8 @@ def build_html(before_text, after_text, before, after, name0, name1, semantic, t
         out.append("<p>改后稿没有语义候选行。</p>")
 
     out.append("<h2>五、受保护内容核对</h2>")
-    protected = protected_result(before_text, after_text)
+    if protected is None:
+        protected = protected_result(before_text, after_text)
     out.append("<p>%s</p>" % e(protected_lead(protected)))
     if protected["hard"]:
         out.append("<table><tr><th>类型</th><th>位置（改前）</th><th>说明</th></tr>")
@@ -584,12 +630,9 @@ def build_html(before_text, after_text, before, after, name0, name1, semantic, t
     if protected["soft"]:
         out.append("<p>观察项（不阻断，需人工判断是否为有意改写）：</p><ul>")
         for item in protected["soft"]:
-            out.append("<li>%s 第 %s 行：%s</li>" % (
-                e(item["kind"]),
-                e(str(item.get("line_before", "?"))),
-                e(item["detail"])))
+            out.append("<li>%s %s</li>" % (e(item["kind"]), e(guard.observation_text(item))))
         out.append("</ul>")
-    out.append('<p class="small">机械比对只覆盖可识别结构，不等于事实核读；'
+    out.append('<p class="small">机械比对只覆盖可识别结构与部分用词，不等于事实核读；'
                "新增内容不在此判定。</p>")
     out.append("</body></html>")
     return "\n".join(out)
@@ -747,6 +790,8 @@ def main(argv=None):
     ap.add_argument("--language", default="auto", help="auto/zh/en/mixed")
     ap.add_argument("--format", choices=("md", "html"), default="md")
     ap.add_argument("--out", help="输出路径；不可覆盖任一输入（含别名）；默认 %s.md/.html" % DEFAULT_OUT)
+    ap.add_argument("--variant", action="append", default=[], metavar="FILE",
+                    help="追加修订稿到多稿对照，可重复；详细对照和语义判读仅针对第一稿")
     ap.add_argument("--semantic", help="人工判读 JSON：{\"judgments\": [{\"candidate\":…}]}")
     ap.add_argument("--title", default="改前改后对比报告")
     args = ap.parse_args(argv)
@@ -770,7 +815,7 @@ def main(argv=None):
         return 2
 
     out = args.out or ("%s.%s" % (DEFAULT_OUT, args.format))
-    inputs = [args.before, args.after] + ([args.semantic] if args.semantic else [])
+    inputs = [args.before, args.after] + args.variant + ([args.semantic] if args.semantic else [])
     try:
         prepared = _output_target(out, inputs)
     except (OSError, ValueError, RuntimeError) as exc:
@@ -779,12 +824,23 @@ def main(argv=None):
 
     before = profile(before_text, args.genre, args.language)
     after = profile(after_text, args.genre, args.language)
-    if args.format == "html":
-        page = build_html(before_text, after_text, before, after,
-                          args.before, args.after, semantic, args.title)
-    else:
-        page = build_md(before_text, after_text, before, after,
-                        args.before, args.after, semantic, args.title)
+    versions = protected = None
+    if args.variant:
+        protected = protected_result(before_text, after_text)
+
+        def drafts():
+            yield args.after, after_text, after, protected
+            for path in args.variant:
+                yield path, read(path), None, None
+
+        try:
+            versions = _version_rows(before_text, before, drafts(), args.genre, args.language)
+        except (OSError, UnicodeError) as exc:
+            print("无法读取追加稿: %s" % exc, file=sys.stderr)
+            return 2
+    render = build_html if args.format == "html" else build_md
+    page = render(before_text, after_text, before, after, args.before, args.after,
+                  semantic, args.title, versions, protected)
     try:
         write_report(out, page, inputs, prepared=prepared)
     except (OSError, ValueError, RuntimeError) as exc:
