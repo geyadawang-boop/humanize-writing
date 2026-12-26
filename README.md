@@ -4,7 +4,7 @@
 
 | 项目 | 说明 |
 |---|---|
-| 当前版本 | v0.60.17（程序与 lint 规则集 0.46） |
+| 当前版本 | v0.61.0（lint 规则集 0.47） |
 | 文档语言 | 简体中文 |
 | 运行依赖 | Python 3.8+，仅标准库，无需安装第三方包 |
 | 许可证 | [Apache-2.0](LICENSE) |
@@ -48,6 +48,12 @@
 
 删去两处“值得注意的是”，让读者直接看到等候时间的变化。保留北门装修和绕路未计时的说明。写成“每位读者都省了五分钟”，就把窗口平均值误写成了每个人的全程用时。
 
+## v0.61 的改稿用法
+
+- 教程和日常回复先核对读者能否照做。论文区分观测值与推断。多稿选优先比较事实、条件和声音，见[编辑流程](references/editing-workflow.md)。
+- 小说按人物眼下的目的选细节，区分事件发生、人物得知和说出口的时点，见[小说流程](references/novel-workflow.md)。
+- [分句规则](references/lint-rules.md)更新到 0.47。统计模型沿用原训练口径，中文半角句点可能使模型估算的句长偏大，工具会作提示。
+
 ## 快速开始
 
 **1. 放入技能目录**
@@ -79,13 +85,13 @@ node hw-src/scripts/install.mjs --target ~/.claude/skills/humanize-writing
 把整个仓库目录复制到智能体的用户级 skills 目录，例如：
 
 ```text
-Claude Code（Windows）: C:\Users\<用户名>\.claude\skills\humanize-writing
+Claude Code（Windows）: %USERPROFILE%\.claude\skills\humanize-writing
 Claude Code（macOS/Linux）: ~/.claude/skills/humanize-writing
 ```
 
 Trae 或其他支持 `SKILL.md` 的环境放入各自的 skills 目录即可。技能以自身根目录定位脚本，不依赖当前工作目录。
 
-还可以先做本地打包再复制：`npm pack` 生成 `humanize-writing-0.60.17.tgz`，解包后顶层目录实际为 `package/`；把它重命名为 `humanize-writing` 再复制到 skills 目录，使最终路径是 `skills/humanize-writing/SKILL.md`（不是多嵌套一层 `package/`）。包内 `corpora/corpus_cred/` 仅含 `SOURCES.md`、`MANIFEST.md` 两份来源资料，不含未许可样本。
+还可以先做本地打包再复制：`npm pack` 生成 `humanize-writing-0.61.0.tgz`，解包后顶层目录实际为 `package/`；把它重命名为 `humanize-writing` 再复制到 skills 目录，使最终路径是 `skills/humanize-writing/SKILL.md`（不是多嵌套一层 `package/`）。包内 `corpora/corpus_cred/` 仅含 `SOURCES.md`、`MANIFEST.md` 两份来源资料，不含未许可样本。
 
 **2. 确认脚本可用**
 
@@ -304,10 +310,13 @@ python -B scripts/ai_smell_lint.py -              # 从 stdin 读取
 
 ```bash
 python -B scripts/compare_report.py 原稿.md 修订稿.md --format md
+python -B scripts/compare_report.py 原稿.md 甲稿.md --variant 乙稿.md --variant 丙稿.md --format html
 python -B scripts/compare_report.py 原稿.md 修订稿.md --format html --semantic 人工判读.json
 ```
 
-报告输出不能与改前、改后或 `--semantic` 文件相同，包括默认文件名碰撞、相对路径/大小写别名、符号链接/junction 和硬链接；拒绝时返回2，不改输入。独立的已有报告仍可覆盖；输出为符号链接时保留链接并更新其解析目标，独立报告的其他硬链接保留旧内容。目录、缺失父目录、只读或实际写权限不足均报错，不自动建目录。
+多稿对照按输入顺序列出修订稿，不自动排名。每个版本都与同一份原稿比，列出静态分、结构改变数、观察数和复核线索。不可比较的静态分标为“不比较”。逐段对照和人工判读只对应第一份修订稿；要详查另一版，请把它放在第一位，配套更换判读文件。
+
+报告输出不能与改前、改后、任一 `--variant` 或 `--semantic` 文件相同，包括默认文件名碰撞、相对路径/大小写别名、符号链接/junction 和硬链接；拒绝时返回2，不改输入。独立的已有报告仍可覆盖；输出为符号链接时保留链接并更新其解析目标，独立报告的其他硬链接保留旧内容。目录、缺失父目录、只读或实际写权限不足均报错，不自动建目录。
 
 写报告先在目标同目录完整暂存、flush 后替换，失败不截断旧报告。已有报告的权限在暂存正文写入前应用：Windows复制DACL并用不忽略ACL合并错误的 `ReplaceFileW` 保留权限；POSIX复制可支持的权限/扩展属性，新报告遵循umask。若Windows替换后的恢复也失败，会报告旧文件备份位置。生成期间检测到路径/文件元数据变化则停止替换；这不是跨进程锁，也不承诺抵御任意并发操作或断电。
 
@@ -332,6 +341,8 @@ python -B scripts/guard_text.py 原稿.md 修订稿.md --json --allow 允许例�
 ```
 
 比对 frontmatter、围栏代码、行内代码、完整链接目标（含 `#fragment`、纯页内锚点、图片、引用定义与引用用途）与保留标签的目标对应关系（含引用式链接）、标题层级、表格列数与行数、有序列表条目数、显式 ID。默认报告式返回 0，`--strict` 存在未登记的 hard 项才返回 1；用户明确要求删除或改名时，用 `--allow` 登记原因。链接可整体重排或改标签；保留标签改指向、互换目标会报告 hard。标签全部改名时只能校验目标集合；机械正则并非完整 Markdown 解析器，复杂嵌套语法仍需人工复核。它只说明结构是否丢失或改变，不判断事实、语义与作者身份。
+
+在结构保护之外，工具会从发生变化的行里查找否定、条件与范围、时间顺序、操作对象这四类提示词。每类显示首处差异及行号，作为 `soft` 观察项，不改变 `--strict` 的退出条件。比如把“看到确认页以后”改成“看到确认页以前”，即使结构完好也会提示核读。仅调整整行顺序、同词换对象、未收录的说法都可能漏检；同义改写也可能触发。行号定位用词，不能证明两句相互对应或含义已改变。
 
 表格须有合法表头与分隔行；支持常规 GFM 无/单侧/双侧边管道、对齐与转义管道（行内代码中的字面管道也应按 GFM 转义）。普通带 `|` 的句子不算表格。比较保留单元格中的行内代码值，不用代码遮罩后的空白当内容；增行同时改旧值仍提示。先按未变表和唯一表头确定对应关系，避免插表或重排遮住旧表丢行；重复表头无法消歧且数量/行列形状一致时仅软提示，结构不同则保守提示需人工核对。HTML 原始块、代码示例与普通块边界不会冒充表格；这不是完整 Markdown/HTML 渲染器。
 

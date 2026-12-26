@@ -64,7 +64,7 @@ import re
 import statistics
 import sys
 
-RULESET_VERSION = "0.46"
+RULESET_VERSION = "0.47"
 
 for stream in (sys.stdout, sys.stderr):
     try:
@@ -277,7 +277,11 @@ ISO_FIGURATIVE = re.compile(r"像|仿佛|好似|宛如|如同|犹如|似的|一�
 TEXT_EXTS = (".md", ".markdown", ".txt", ".text")
 SKIP_DIRS = {"__pycache__", "node_modules", ".git", ".svn", ".hg"}
 
-SENT_SPLIT = re.compile(r"[。！？!?；;…]+")
+# ASCII periods after CJK prose can terminate sentences. Keep decimals,
+# abbreviations, domains, filenames and numbered list prefixes intact.
+SENT_SPLIT = re.compile(
+    r"[。！？!?；;…]+|(?<=[\u3400-\u9fff）】”’])\.+(?![A-Za-z0-9_./\\-])"
+)
 DUNHAO_RUN = re.compile(r"(?:[^、，。？！\s]{1,10}、){3,}[^、，。？！\s]{1,10}")
 COLON_LIST = re.compile(r"[：:][^。？！]{0,15}(?:一是|二是|①|（一）|其一)")
 ANCHOR_RE = re.compile(

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""ai_rate.py — 可校准的“AI 参与度”参考评分（humanize-writing skill v0.60）
+"""ai_rate.py — 可校准的“AI 参与度”参考评分（humanize-writing skill v0.61）
 
 它做什么：
     用 31 个可解释的汉语写作特征，在冻结的同题配对语料上训练一个逻辑回归，
@@ -311,7 +311,7 @@ def train(corpora_dir, out_path, epochs=260):
 
     model.update({
         "tool": "ai_rate",
-        "skill_version": "0.60",
+        "skill_version": "0.61",
         "model_name": "zh-hc3-logreg-v1",
         "trained_at": "2026-11-12",
         "training_domain": TRAINING_DOMAIN,
@@ -402,6 +402,9 @@ def _z_reasons(model, vec):
 def _text_warnings(text):
     chars = cjk_len(text)
     warns = []
+    # The frozen v1 model must keep the extractor used at training time.
+    if re.search(r'[\u3400-\u9fff）】”’]\.+(?![A-Za-z0-9_./\\-])', text):
+        warns.append("中文后出现半角句点。旧模型按训练口径分句，句长可能偏大；请对照原文核读，勿和新版 lint 句长混用。")
     if chars < 300:
         warns.append("文本仅 %d 个汉字，特征不稳定；建议 ≥300 字再参考。" % chars)
     if re.search(r"(?m)^\s*(第[一二三四五六七八九十百]+[章节回幕场]|[一二三四五六七八九十]+、)", text):
