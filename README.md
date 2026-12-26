@@ -4,7 +4,7 @@
 
 | 项目 | 说明 |
 |---|---|
-| 当前版本 | v0.61.2（lint 规则集 0.47） |
+| 当前版本 | v0.61.3（lint 规则集 0.47） |
 | 文档语言 | 简体中文 |
 | 运行依赖 | Python 3.8+，仅标准库，无需安装第三方包 |
 | 许可证 | [Apache-2.0](LICENSE) |
@@ -50,7 +50,7 @@
 
 ## v0.61 的改稿用法
 
-要求保留个人声口时，优先参照作者亲改的句子和同一人物在相近场合的说法。[低干预润色](references/editing-workflow.md#先按授权决定动哪里)允许原样交回。只校错时不顺手整理标点、分行或口头停顿。
+要求保留个人声口时，优先参照作者亲改的句子和同一人物在相近场合的说法。[低干预润色](references/editing-workflow.md#先按授权决定动哪里)允许原样交回。只校错时不顺手整理标点、分行或口头停顿。只准添一段时，[先读接缝两边](references/editing-workflow.md#局部增写怎样接住原来的声音)，写完抽掉新段，核对能否逐字还原原稿。
 
 续写连续章节时，先[倒查转折依据](references/novel-workflow.md#倒查转折依据)。暂时拿掉新增细节，看原有线索能否支撑结果，再核对物件与知情顺序。仿写时保留有用的停顿，检查新增句子是否只重复动作或让读者认错说话人。
 
@@ -95,7 +95,7 @@ Claude Code（macOS/Linux）: ~/.claude/skills/humanize-writing
 
 Trae 或其他支持 `SKILL.md` 的环境放入各自的 skills 目录即可。技能以自身根目录定位脚本，不依赖当前工作目录。
 
-还可以先做本地打包再复制：`npm pack` 生成 `humanize-writing-0.61.2.tgz`，解包后顶层目录实际为 `package/`；把它重命名为 `humanize-writing` 再复制到 skills 目录，使最终路径是 `skills/humanize-writing/SKILL.md`（不是多嵌套一层 `package/`）。包内 `corpora/corpus_cred/` 仅含 `SOURCES.md`、`MANIFEST.md` 两份来源资料，不含未许可样本。
+还可以先做本地打包再复制：`npm pack` 生成 `humanize-writing-0.61.3.tgz`，解包后顶层目录实际为 `package/`；把它重命名为 `humanize-writing` 再复制到 skills 目录，使最终路径是 `skills/humanize-writing/SKILL.md`（不是多嵌套一层 `package/`）。包内 `corpora/corpus_cred/` 仅含 `SOURCES.md`、`MANIFEST.md` 两份来源资料，不含未许可样本。
 
 **2. 确认脚本可用**
 
@@ -209,7 +209,7 @@ humanize-writing/
 ├── corpora/                 # HC3 同题语料、来源清单及模型评估用文本
 ├── models/                  # 31 特征逻辑回归 + Platt 校准模型（12 KB JSON）
 └── scripts/                 # 9 个仅用标准库的 Python 脚本 + 1 个 Node 安装器
-    ├── writing_project.py   # 11 个子命令的项目记录器
+    ├── writing_project.py   # 长篇项目记录器
     ├── ledger_check.py      # 6 组台账检查
     ├── ai_smell_lint.py     # 静态写作线索扫描
     ├── compare_report.py    # 改前改后对比报告
@@ -231,6 +231,7 @@ humanize-writing/
 python -B scripts/writing_project.py init <项目目录> --kind novel --format web-novel --units 30 --title "作品名"
 python -B scripts/writing_project.py init <项目目录> --kind screenplay --format cn-tv --unit-type episode --units 12 --title "作品名"
 python -B scripts/writing_project.py status <项目目录>
+python -B scripts/writing_project.py impact <项目目录> CH003
 python -B scripts/writing_project.py checkpoint <项目目录> --next "接下来的具体工作"
 python -B scripts/writing_project.py check <项目目录> [--final]
 python -B scripts/writing_project.py complete <项目目录>
@@ -240,6 +241,7 @@ python -B scripts/writing_project.py complete <项目目录>
 |---|---|
 | `init` | 仅在不存在或空目录初始化，拒绝覆盖旧稿 |
 | `status` | 显示进度、待办与未决事项 |
+| `impact` | 从指定单元沿已登记的正文依赖列出建议回读的单元，含间接影响。只读，不改评阅状态 |
 | `check` | 检查正文覆盖、记录新鲜度与承诺处置 |
 | `checkpoint` | 写入跨会话交接点 |
 | `set-unit` | 登记单元状态与摘要 |
