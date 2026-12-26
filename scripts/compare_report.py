@@ -98,28 +98,26 @@ def conclusion(before, after):
 
 def metric_rows(before, after):
     rows = [
-        ("静态写作线索分", "score", "low", 0),
-        ("加权命中合计", "weight_total", "low", 0),
-        ("加权命中条目", "weighted_n", "low", 0),
-        ("有效中文字", "chars", None, 0),
-        ("句数", "sentences", None, 0),
-        ("段数", "paragraphs", None, 0),
-        ("ASCII 词数（声明英文时计词）", "ascii_words", None, 0),
+        ("静态写作线索分", "score", 0),
+        ("加权命中合计", "weight_total", 0),
+        ("加权命中条目", "weighted_n", 0),
+        ("有效中文字", "chars", 0),
+        ("句数", "sentences", 0),
+        ("段数", "paragraphs", 0),
+        ("ASCII 词数（声明英文时计词）", "ascii_words", 0),
         ("平均句长（%s）" % {'en': '词/句', 'ascii': 'ASCII词形/句（语言未确认）',
                            'mixed': '中文字+ASCII词/句', 'mixed_unconfirmed': '中文字+ASCII词/句（语言未确认）'}.get(
             before['language_scope'], '中文字/句') if before['language_scope'] == after['language_scope']
-         else "平均句长（两稿计量单位不同）", "mean_len", None, 1),
+         else "平均句长（两稿计量单位不同）", "mean_len", 1),
     ]
+    can_compare = comparable(before, after)
     out = []
-    for label, key, better, digits in rows:
+    for label, key, digits in rows:
         old, new = before[key], after[key]
         delta = new - old if old is not None and new is not None else None
-        if not comparable(before, after) and key in ('score', 'weight_total', 'weighted_n', 'mean_len'):
+        if not can_compare and key in ('score', 'weight_total', 'weighted_n', 'mean_len'):
             delta = None
-        judgement = ""
-        if comparable(before, after) and better == "low" and delta:
-            judgement = "改善" if delta < 0 else "变差"
-        out.append((label, old, new, delta, digits, judgement))
+        out.append((label, old, new, delta, digits))
     return out
 
 
@@ -127,12 +125,12 @@ def _num(value, digits):
     return '不评分' if value is None else ("%." + str(digits) + "f") % value
 
 
-def metric_change(delta, digits, judgement):
+def metric_change(delta, digits):
     if delta is None:
         return '不比较'
     if delta == 0:
         return '持平'
-    return ('+' if delta > 0 else '') + _num(delta, digits) + ('（%s）' % judgement if judgement else '')
+    return ('+' if delta > 0 else '') + _num(delta, digits)
 
 
 def _word_rule_key(message):
@@ -390,8 +388,8 @@ def build_md(before_text, after_text, before, after, name0, name1, semantic, tit
     parts.append("")
     parts.append("| 指标 | 改前 | 改后 | 变化 |")
     parts.append("| --- | ---: | ---: | --- |")
-    for label, old, new, delta, digits, judgement in metric_rows(before, after):
-        change = metric_change(delta, digits, judgement)
+    for label, old, new, delta, digits in metric_rows(before, after):
+        change = metric_change(delta, digits)
         parts.append("| %s | %s | %s | %s |" % (label, _num(old, digits), _num(new, digits), change))
     parts.append("")
 
@@ -514,8 +512,8 @@ def build_html(before_text, after_text, before, after, name0, name1, semantic, t
     out.append("<p><strong>结论</strong>：%s</p>" % e(conclusion(before, after)))
 
     out.append("<h2>一、指标前后对比</h2><table><tr><th>指标</th><th>改前</th><th>改后</th><th>变化</th></tr>")
-    for label, old, new, delta, digits, judgement in metric_rows(before, after):
-        change = metric_change(delta, digits, judgement)
+    for label, old, new, delta, digits in metric_rows(before, after):
+        change = metric_change(delta, digits)
         out.append("<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>"
                    % (e(label), _num(old, digits), _num(new, digits), e(change)))
     out.append("</table>")
